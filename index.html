@@ -140,6 +140,11 @@
           <span>Imprimir</span>
         </button>
 
+        <button id="btn-cloud-toggle" type="button" title="Salvar na nuvem (Supabase)"
+          class="inline-flex items-center gap-1.5 h-9 px-3 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition cursor-pointer text-xs font-semibold">
+          <i data-lucide="cloud" class="w-4 h-4"></i>
+          <span id="cloud-btn-label">Nuvem</span>
+        </button>
         <button id="btn-theme-toggle" type="button" title="Alternar tema claro / escuro"
           class="inline-flex items-center justify-center w-9 h-9 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition cursor-pointer">
           <i data-lucide="moon" class="w-4 h-4"></i>
@@ -165,6 +170,35 @@
       </div>
     </div>
   </header>
+
+  <!-- Painel de configuração do Supabase -->
+  <div id="cloud-panel" class="hidden no-print max-w-7xl mx-auto px-4 mt-3">
+    <div class="bg-sky-50 border border-sky-200 rounded-xl p-3 space-y-2">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div class="text-xs text-slate-700">
+          <strong class="text-sky-900">Salvar na nuvem (Supabase):</strong>
+          1) rode o arquivo <code>supabase.sql</code> no SQL Editor do Supabase; 2) cole aqui a <em>Project URL</em> e a chave <em>anon public</em>
+          (Supabase &rarr; Project Settings &rarr; API); 3) escolha um código de operação (o mesmo em todos os aparelhos).
+        </div>
+        <span id="cloud-status-badge" class="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-slate-200 text-slate-700">Desconectado</span>
+      </div>
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-2">
+        <input id="cloud-url-input" type="text" placeholder="https://xxxx.supabase.co"
+          class="text-xs font-mono bg-white border border-sky-300 rounded-lg px-2.5 py-1.5 focus:outline-none focus:border-sky-500" />
+        <input id="cloud-key-input" type="password" placeholder="Chave anon public (eyJ... ou sb_publishable_...)"
+          class="text-xs font-mono bg-white border border-sky-300 rounded-lg px-2.5 py-1.5 focus:outline-none focus:border-sky-500" />
+        <input id="cloud-room-input" type="text" placeholder="Código da operação (ex.: sjrp-7f3k9q2)"
+          class="text-xs font-mono bg-white border border-sky-300 rounded-lg px-2.5 py-1.5 focus:outline-none focus:border-sky-500" />
+      </div>
+      <div class="flex flex-wrap items-center gap-2">
+        <button id="btn-cloud-connect" type="button" class="bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold px-3 py-1.5 rounded-lg cursor-pointer">Conectar e Testar</button>
+        <button id="btn-cloud-push" type="button" class="bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold px-3 py-1.5 rounded-lg cursor-pointer">Enviar para a nuvem</button>
+        <button id="btn-cloud-pull" type="button" class="bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 text-xs font-medium px-3 py-1.5 rounded-lg cursor-pointer">Baixar da nuvem</button>
+        <button id="btn-cloud-clear" type="button" class="bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 text-xs font-medium px-2.5 py-1.5 rounded-lg cursor-pointer">Desconectar</button>
+        <span id="cloud-last-sync" class="text-[11px] text-slate-500"></span>
+      </div>
+    </div>
+  </div>
 
   <main class="flex-1 max-w-7xl w-full mx-auto px-4 py-5 space-y-5">
 
@@ -575,6 +609,7 @@
             nfs: state.nfs
           }));
         } catch (e) {}
+        if (typeof scheduleCloudPush === 'function') scheduleCloudPush();
       }
 
       function normalizeText(str) {
@@ -2254,6 +2289,182 @@
 
 
 
+      // ---------- NUVEM (Supabase via REST, sem SDK) ----------
+      const CLOUD_CFG_STORAGE = 'roteirizador_supabase_cfg_v1';
+      const CLOUD_TABLE = 'roteirizador_estado';
+      let cloudPushTimer = null;
+      let cloudReady = false; // só envia depois de baixar/confirmar conexão
+
+      function getCloudCfg() {
+        try {
+          const c = JSON.parse(localStorage.getItem(CLOUD_CFG_STORAGE) || 'null');
+          if (c && c.url && c.key && c.room) return c;
+        } catch (e) {}
+        return null;
+      }
+
+      function normalizeSupabaseUrl(u) {
+        u = (u || '').trim().replace(/\/+$/, '');
+        u = u.replace(/\/rest\/v1$/i, '');
+        if (u && !/^https?:\/\//i.test(u)) u = 'https://' + u;
+        return u;
+      }
+
+      async function cloudRequest(cfg, method, query, body, extraHeaders) {
+        const headers = Object.assign({
+          apikey: cfg.key,
+          'Content-Type': 'application/json'
+        }, extraHeaders || {});
+        // Chaves antigas (JWT eyJ...) também vão no Authorization; as novas sb_publishable_ não.
+        if (/^eyJ/.test(cfg.key)) headers.Authorization = 'Bearer ' + cfg.key;
+        let resp;
+        try {
+          resp = await fetch(`${cfg.url}/rest/v1/${CLOUD_TABLE}${query || ''}`, {
+            method, headers, body: body ? JSON.stringify(body) : undefined
+          });
+        } catch (e) {
+          throw new Error('Não foi possível acessar o Supabase. Confira a Project URL e sua internet.');
+        }
+        const text = await resp.text();
+        let data = null;
+        try { data = text ? JSON.parse(text) : null; } catch (e) { data = text; }
+        if (!resp.ok) {
+          const msg = (data && (data.message || data.hint || data.error)) || text || ('HTTP ' + resp.status);
+          if (resp.status === 404 || /relation .* does not exist|Could not find the table/i.test(msg)) {
+            throw new Error('Tabela não encontrada. Rode o arquivo supabase.sql no SQL Editor do Supabase.');
+          }
+          if (resp.status === 401 || /Invalid API key|JWT/i.test(msg)) {
+            throw new Error('Chave inválida. Use a chave "anon public" de Project Settings → API.');
+          }
+          if (/row-level security|permission denied/i.test(msg)) {
+            throw new Error('Permissão negada pelo Supabase. Rode novamente o supabase.sql (ele cria as regras de acesso).');
+          }
+          throw new Error(msg);
+        }
+        return data;
+      }
+
+      function setCloudStatus(text, kind) {
+        const badge = document.getElementById('cloud-status-badge');
+        const label = document.getElementById('cloud-btn-label');
+        const colors = {
+          ok: 'bg-emerald-100 text-emerald-800',
+          busy: 'bg-sky-100 text-sky-800',
+          error: 'bg-rose-100 text-rose-800',
+          off: 'bg-slate-200 text-slate-700'
+        };
+        if (badge) {
+          badge.textContent = text;
+          badge.className = 'text-[11px] font-semibold px-2 py-0.5 rounded-full ' + (colors[kind] || colors.off);
+        }
+        if (label) label.textContent = kind === 'ok' ? 'Nuvem ✓' : kind === 'error' ? 'Nuvem !' : 'Nuvem';
+      }
+
+      function markSynced() {
+        const el = document.getElementById('cloud-last-sync');
+        if (el) el.textContent = 'Última sincronização: ' + new Date().toLocaleTimeString('pt-BR');
+      }
+
+      function cloudPayload() {
+        return { threshold: state.threshold, cars: state.cars, nfs: state.nfs };
+      }
+
+      async function cloudPush(silent) {
+        const cfg = getCloudCfg();
+        if (!cfg) { if (!silent) showToast('Configure o Supabase primeiro.', 'warn'); return; }
+        setCloudStatus('Enviando...', 'busy');
+        try {
+          await cloudRequest(cfg, 'POST', '?on_conflict=id',
+            [{ id: cfg.room, dados: cloudPayload(), atualizado_em: new Date().toISOString() }],
+            { Prefer: 'resolution=merge-duplicates,return=minimal' });
+          cloudReady = true;
+          setCloudStatus('Conectado', 'ok');
+          markSynced();
+          if (!silent) showToast('Dados enviados para a nuvem!');
+        } catch (err) {
+          setCloudStatus('Erro', 'error');
+          if (!silent) showToast('Erro ao enviar: ' + err.message, 'error');
+          else console.warn('Supabase:', err.message);
+        }
+      }
+
+      async function cloudPull(silent) {
+        const cfg = getCloudCfg();
+        if (!cfg) { if (!silent) showToast('Configure o Supabase primeiro.', 'warn'); return false; }
+        setCloudStatus('Baixando...', 'busy');
+        try {
+          const rows = await cloudRequest(cfg, 'GET', '?select=dados,atualizado_em&id=eq.' + encodeURIComponent(cfg.room));
+          cloudReady = true;
+          setCloudStatus('Conectado', 'ok');
+          markSynced();
+          if (!Array.isArray(rows) || rows.length === 0) {
+            if (!silent) showToast('Nada salvo ainda com esse código. Enviando os dados atuais...', 'warn');
+            await cloudPush(true);
+            return false;
+          }
+          const d = rows[0].dados || {};
+          if (Array.isArray(d.cars) && d.cars.length > 0) state.cars = d.cars;
+          if (Array.isArray(d.nfs)) state.nfs = d.nfs;
+          if (typeof d.threshold === 'number') state.threshold = d.threshold;
+          try { localStorage.setItem(STORAGE_KEY, JSON.stringify(cloudPayload())); } catch (e) {}
+          renderAll();
+          if (!silent) showToast('Dados baixados da nuvem!');
+          return true;
+        } catch (err) {
+          setCloudStatus('Erro', 'error');
+          if (!silent) showToast('Erro ao baixar: ' + err.message, 'error');
+          else console.warn('Supabase:', err.message);
+          return false;
+        }
+      }
+
+      function scheduleCloudPush() {
+        if (!cloudReady || !getCloudCfg()) return;
+        clearTimeout(cloudPushTimer);
+        cloudPushTimer = setTimeout(() => cloudPush(true), 1500);
+      }
+
+      function fillCloudInputs() {
+        const cfg = getCloudCfg();
+        if (!cfg) return;
+        document.getElementById('cloud-url-input').value = cfg.url;
+        document.getElementById('cloud-key-input').value = cfg.key;
+        document.getElementById('cloud-room-input').value = cfg.room;
+      }
+
+      document.getElementById('btn-cloud-toggle').addEventListener('click', () => {
+        document.getElementById('cloud-panel').classList.toggle('hidden');
+        fillCloudInputs();
+      });
+
+      document.getElementById('btn-cloud-connect').addEventListener('click', async () => {
+        const url = normalizeSupabaseUrl(document.getElementById('cloud-url-input').value);
+        const key = document.getElementById('cloud-key-input').value.trim();
+        const room = document.getElementById('cloud-room-input').value.trim();
+        if (!/^https:\/\/.+/.test(url)) { showToast('Cole a Project URL (https://xxxx.supabase.co).', 'warn'); return; }
+        if (!key) { showToast('Cole a chave anon public.', 'warn'); return; }
+        let jwtRole = '';
+        try { jwtRole = JSON.parse(atob((key.split('.')[1] || '').replace(/-/g, '+').replace(/_/g, '/'))).role || ''; } catch (e) {}
+        if (/^sb_secret_/i.test(key) || jwtRole === 'service_role') {
+          showToast('Essa é a chave SECRETA (service_role). Use a chave "anon public".', 'error');
+          return;
+        }
+        if (!room) { showToast('Escolha um código de operação.', 'warn'); return; }
+        try { localStorage.setItem(CLOUD_CFG_STORAGE, JSON.stringify({ url, key, room })); } catch (e) {}
+        await cloudPull(false);
+      });
+
+      document.getElementById('btn-cloud-push').addEventListener('click', () => cloudPush(false));
+      document.getElementById('btn-cloud-pull').addEventListener('click', () => cloudPull(false));
+      document.getElementById('btn-cloud-clear').addEventListener('click', () => {
+        try { localStorage.removeItem(CLOUD_CFG_STORAGE); } catch (e) {}
+        cloudReady = false;
+        ['cloud-url-input', 'cloud-key-input', 'cloud-room-input'].forEach(id => { document.getElementById(id).value = ''; });
+        document.getElementById('cloud-last-sync').textContent = '';
+        setCloudStatus('Desconectado', 'off');
+        showToast('Supabase desconectado. Os dados continuam salvos neste navegador.', 'warn');
+      });
+
       // ---------- TEMA (claro / escuro) ----------
       function applyTheme(t) {
         const dark = t === 'dark';
@@ -2276,6 +2487,7 @@
       loadState();
       updateAIKeyUI();
       renderAll();
+      if (getCloudCfg()) cloudPull(true);
     })();
   </script>
 </body>
