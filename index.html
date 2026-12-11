@@ -315,7 +315,7 @@
             <label class="inline-flex items-center gap-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-medium px-3 py-1.5 rounded-lg cursor-pointer transition">
               <i data-lucide="file-spreadsheet" class="w-3.5 h-3.5"></i>
               <span>Importar XML (NF-e) ou CSV</span>
-              <input id="csv-file-input" type="file" accept=".xml,.csv,.txt,.tsv" multiple class="hidden" />
+              <input id="csv-file-input" type="file" accept=".xml,.zip,.csv,.txt,.tsv,text/xml,application/xml,application/zip,application/x-zip-compressed,text/csv,text/plain" multiple class="hidden" />
             </label>
             <button id="btn-clear-nfs" type="button"
               class="inline-flex items-center gap-1 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-medium px-2.5 py-1.5 rounded-lg transition cursor-pointer">
@@ -324,6 +324,13 @@
             </button>
           </div>
         </div>
+
+        <!-- Área para arrastar arquivos + resultado da importação -->
+        <div id="xml-drop-zone" class="mb-3 border-2 border-dashed border-slate-300 rounded-xl px-3 py-3 text-center text-xs text-slate-500 cursor-pointer hover:border-teal-400 hover:bg-teal-50/40 transition">
+          <i data-lucide="upload" class="w-4 h-4 inline-block align-middle mr-1"></i>
+          Arraste aqui os arquivos <strong>XML</strong> das notas (ou um <strong>.zip</strong> com vários XMLs) &mdash; ou clique para escolher.
+        </div>
+        <div id="xml-import-result" class="hidden mb-3 border rounded-xl p-3 text-xs space-y-2"></div>
 
         <!-- AI Vision Key Config Bar (Optional) -->
         <div id="ai-key-panel" class="hidden mb-3 bg-amber-50/70 border border-amber-200 rounded-xl p-3 space-y-2">
@@ -912,48 +919,115 @@
         return '';
       }
 
-      function parseNFeXML(xmlText) {
+      // Lê o texto do XML respeitando a codificação declarada (UTF-8 ou ISO-8859-1)
+      function decodeXmlBytes(buffer) {
+        const bytes = new Uint8Array(buffer);
+        const head = new TextDecoder('latin1').decode(bytes.slice(0, 200));
+        const m = head.match(/encoding\s*=\s*["']([^"']+)["']/i);
+        let enc = m ? m[1].toLowerCase() : 'utf-8';
+        if (/8859|latin|1252/.test(enc)) enc = 'windows-1252';
+        else enc = 'utf-8';
+        let text = new TextDecoder(enc).decode(bytes);
+        // Se veio como "UTF-8" mas na verdade era Latin-1, tenta de novo
+        if (enc === 'utf-8' && text.includes('�')) text = new TextDecoder('windows-1252').decode(bytes);
+        return text;
+      }
+
+      function cleanXmlText(xmlText) {
+        let t = (xmlText || '').replace(/^﻿/, '');
+        const first = t.indexOf('<');
+        if (first > 0) t = t.slice(first); // remove espaços/lixo antes do <?xml
+        return t;
+      }
+
+      // Extrai os dados de um bloco <infNFe> (via DOM)
+      function nfFromInfNFe(infNFe) {
+        const ide = infNFe.getElementsByTagName('ide')[0];
+        const dest = infNFe.getElementsByTagName('dest')[0];
+        const enderDest = dest ? dest.getElementsByTagName('enderDest')[0] : null;
+        const total = infNFe.getElementsByTagName('ICMSTot')[0];
+        const vols = infNFe.getElementsByTagName('vol');
+        let boxes = 0;
+        for (let i = 0; i < vols.length; i++) boxes += parseInt(getXmlTagText(vols[i], 'qVol'), 10) || 0;
+        return buildNFFromFields({
+          nf: getXmlTagText(ide, 'nNF'),
+          client: getXmlTagText(dest, 'xNome'),
+          lgr: getXmlTagText(enderDest, 'xLgr'),
+          nro: getXmlTagText(enderDest, 'nro'),
+          bairro: getXmlTagText(enderDest, 'xBairro'),
+          cep: getXmlTagText(enderDest, 'CEP'),
+          city: getXmlTagText(enderDest, 'xMun'),
+          value: getXmlTagText(total, 'vNF'),
+          boxes
+        });
+      }
+
+      // Plano B: XML com defeito -> lê as tags com expressão regular
+      function nfFromRegex(block) {
+        const tag = (src, name) => {
+          if (!src) return '';
+          const m = src.match(new RegExp('<(?:\\w+:)?' + name + '(?:\\s[^>]*)?>([\\s\\S]*?)</(?:\\w+:)?' + name + '>', 'i'));
+          return m ? m[1].replace(/<!\[CDATA\[|\]\]>/g, '').trim() : '';
+        };
+        const ide = tag(block, 'ide');
+        const dest = tag(block, 'dest');
+        const ender = tag(dest, 'enderDest');
+        const total = tag(block, 'ICMSTot');
+        let boxes = 0;
+        (block.match(/<(?:\w+:)?qVol>\s*(\d+)/gi) || []).forEach(x => { boxes += parseInt(x.replace(/\D/g, ''), 10) || 0; });
+        return buildNFFromFields({
+          nf: tag(ide, 'nNF'), client: tag(dest, 'xNome'),
+          lgr: tag(ender, 'xLgr'), nro: tag(ender, 'nro'), bairro: tag(ender, 'xBairro'),
+          cep: tag(ender, 'CEP'), city: tag(ender, 'xMun'), value: tag(total, 'vNF'), boxes
+        });
+      }
+
+      function unescapeXmlEntities(str) {
+        return (str || '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&');
+      }
+
+      function buildNFFromFields(f) {
+        const nf = unescapeXmlEntities(f.nf);
+        const client = unescapeXmlEntities(f.client);
+        if (!nf && !client) return null;
+        const lgr = unescapeXmlEntities(f.lgr);
+        const address = [lgr + (f.nro ? ', ' + unescapeXmlEntities(f.nro) : ''), unescapeXmlEntities(f.bairro), f.cep ? 'CEP ' + f.cep : '']
+          .filter(Boolean).join(' - ');
+        return {
+          id: 'nf_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7),
+          nf: nf || 'S/N',
+          client: client || 'Cliente XML',
+          address: address || 'Endereço não informado',
+          city: unescapeXmlEntities(f.city) || '',
+          boxes: f.boxes > 0 ? f.boxes : 1,
+          value: parseFloat((f.value || '').toString().replace(',', '.')) || 0,
+          manualCarId: null
+        };
+      }
+
+      // Retorna uma LISTA de notas (um arquivo pode ter várias NF-e)
+      function parseNFeXMLAll(xmlText) {
+        const text = cleanXmlText(xmlText);
+        const results = [];
         try {
-          const parser = new DOMParser();
-          const doc = parser.parseFromString(xmlText, 'text/xml');
-          const infNFe = doc.getElementsByTagName('infNFe')[0] || doc.documentElement;
-          if (!infNFe) return null;
+          const doc = new DOMParser().parseFromString(text, 'text/xml');
+          if (!doc.getElementsByTagName('parsererror').length) {
+            const blocks = doc.getElementsByTagName('infNFe');
+            for (let i = 0; i < blocks.length; i++) {
+              const nf = nfFromInfNFe(blocks[i]);
+              if (nf) results.push(nf);
+            }
+            if (results.length) return results;
+          }
+        } catch (e) {}
+        // Plano B (XML inválido, prefixos de namespace etc.)
+        const blocks = text.match(/<(?:\w+:)?infNFe[\s>][\s\S]*?<\/(?:\w+:)?infNFe>/gi) || [];
+        blocks.forEach(b => { const nf = nfFromRegex(b); if (nf) results.push(nf); });
+        return results;
+      }
 
-          const ide = infNFe.getElementsByTagName('ide')[0];
-          const dest = infNFe.getElementsByTagName('dest')[0];
-          const enderDest = dest ? dest.getElementsByTagName('enderDest')[0] : null;
-          const total = infNFe.getElementsByTagName('ICMSTot')[0];
-          const vols = infNFe.getElementsByTagName('vol');
-
-          const nf = getXmlTagText(ide, 'nNF');
-          const client = getXmlTagText(dest, 'xNome');
-          if (!nf && !client) return null;
-
-          const lgr = getXmlTagText(enderDest, 'xLgr');
-          const nro = getXmlTagText(enderDest, 'nro');
-          const bairro = getXmlTagText(enderDest, 'xBairro');
-          const cep = getXmlTagText(enderDest, 'CEP');
-          const city = getXmlTagText(enderDest, 'xMun');
-          const address = [lgr + (nro ? ', ' + nro : ''), bairro, cep ? 'CEP ' + cep : ''].filter(Boolean).join(' - ');
-
-          const value = parseFloat(getXmlTagText(total, 'vNF')) || 0;
-          let boxes = 0;
-          for (let i = 0; i < vols.length; i++) boxes += parseInt(getXmlTagText(vols[i], 'qVol'), 10) || 0;
-          if (boxes <= 0) boxes = 1;
-
-          return {
-            id: 'nf_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7),
-            nf: nf || 'S/N',
-            client: client || 'Cliente XML',
-            address: address || 'Endereço não informado',
-            city: city || '',
-            boxes,
-            value,
-            manualCarId: null
-          };
-        } catch (err) {
-          return null;
-        }
+      function parseNFeXML(xmlText) {
+        return parseNFeXMLAll(xmlText)[0] || null;
       }
 
       const CAR_COLORS = [
@@ -1620,43 +1694,138 @@
         }
       });
 
-      document.getElementById('csv-file-input').addEventListener('change', (e) => {
-        const files = Array.from(e.target.files || []);
-        if (files.length === 0) return;
-        let pending = files.length;
-        let collected = [];
-
-        files.forEach(file => {
-          const reader = new FileReader();
-          reader.onload = (ev) => {
-            const content = ev.target.result || '';
-            if (file.name.toLowerCase().endsWith('.xml') || content.trim().startsWith('<')) {
-              const xmlNf = parseNFeXML(content);
-              if (xmlNf) collected.push(xmlNf);
-            } else {
-              const parsed = parseBulkText(content);
-              if (parsed.length > 0) collected = collected.concat(parsed);
-            }
-            pending--;
-            if (pending === 0) {
-              const { added, skipped } = addUniqueNFs(collected);
-              saveState();
-              renderAll();
-              if (added > 0 && skipped > 0) {
-                showToast(`${added} nota(s) importada(s) (${skipped} duplicada(s) ignorada(s)).`);
-              } else if (added > 0) {
-                showToast(`${added} nota(s) importada(s) e separada(s)!`);
-              } else if (skipped > 0) {
-                showToast(`Todas as ${skipped} nota(s) já estavam na lista (duplicadas ignoradas).`, 'warn');
-              } else {
-                showToast('Nenhuma nota válida encontrada nos arquivos.', 'error');
-              }
-              e.target.value = '';
-            }
-          };
-          reader.readAsText(file, 'UTF-8');
+      function loadJSZip() {
+        if (window.JSZip) return Promise.resolve(window.JSZip);
+        return new Promise((resolve, reject) => {
+          const sc = document.createElement('script');
+          sc.src = 'https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js';
+          sc.onload = () => window.JSZip ? resolve(window.JSZip) : reject(new Error('JSZip indisponível'));
+          sc.onerror = () => reject(new Error('Sem internet para abrir o .zip'));
+          document.head.appendChild(sc);
         });
+      }
+
+      function isZipName(name) { return /\.zip$/i.test(name || ''); }
+
+      // Processa uma lista de { name, buffer } e devolve notas + problemas
+      function parseImportEntries(entries) {
+        const notes = [];
+        const problems = [];
+        entries.forEach(({ name, buffer }) => {
+          const text = decodeXmlBytes(buffer);
+          const looksXml = /\.xml$/i.test(name) || cleanXmlText(text).trim().startsWith('<');
+          if (looksXml) {
+            if (/<(?:\w+:)?infCte[\s>]/i.test(text) && !/<(?:\w+:)?infNFe[\s>]/i.test(text)) {
+              problems.push(`${name}: é um CT-e (conhecimento de transporte), não uma NF-e.`);
+              return;
+            }
+            if (/<(?:\w+:)?(procEventoNFe|evento|retEnvEvento)[\s>]/i.test(text) && !/<(?:\w+:)?infNFe[\s>]/i.test(text)) {
+              problems.push(`${name}: é um XML de evento (cancelamento/carta de correção), não a nota.`);
+              return;
+            }
+            const list = parseNFeXMLAll(text);
+            if (list.length) notes.push(...list);
+            else problems.push(`${name}: não encontrei os dados da NF-e (nNF / destinatário) neste XML.`);
+          } else {
+            const parsed = parseBulkText(text);
+            if (parsed.length) notes.push(...parsed);
+            else problems.push(`${name}: nenhuma linha válida (esperado NF | Cliente | Endereço | Cidade | Caixas | Valor).`);
+          }
+        });
+        return { notes, problems };
+      }
+
+      function showImportResult(addedNotes, skipped, problems) {
+        const box = document.getElementById('xml-import-result');
+        const ok = addedNotes.length > 0;
+        box.className = 'mb-3 border rounded-xl p-3 text-xs space-y-2 ' +
+          (ok ? 'border-emerald-200 bg-emerald-50/60' : 'border-rose-200 bg-rose-50/60');
+        const carName = (nf) => {
+          const a = state.assignments[nf.id];
+          const car = a && state.cars.find(c => c.id === a.carId);
+          return car ? escapeHtmlSafe(car.name) : '<span class="text-rose-700 font-semibold">sem carro (confira a rota)</span>';
+        };
+        let html = `<div class="font-semibold ${ok ? 'text-emerald-800' : 'text-rose-800'}">` +
+          (ok ? `${addedNotes.length} nota(s) importada(s)` : 'Nenhuma nota nova importada') +
+          (skipped ? ` &bull; ${skipped} já estava(m) na lista` : '') + '</div>';
+        if (ok) {
+          html += '<div class="max-h-48 overflow-auto"><table class="w-full text-left"><thead><tr class="text-slate-500">' +
+            '<th class="pr-2">NF</th><th class="pr-2">Cliente</th><th class="pr-2">Cidade</th><th class="pr-2">Valor</th><th>Carro</th></tr></thead><tbody>' +
+            addedNotes.map(n => `<tr class="border-t border-emerald-100"><td class="pr-2 font-mono">${escapeHtmlSafe(n.nf)}</td>` +
+              `<td class="pr-2">${escapeHtmlSafe(n.client)}</td><td class="pr-2">${escapeHtmlSafe(n.city || '—')}</td>` +
+              `<td class="pr-2 whitespace-nowrap">${formatBRL(n.value)}</td><td>${carName(n)}</td></tr>`).join('') +
+            '</tbody></table></div>' +
+            '<button type="button" id="btn-go-rotas" class="bg-teal-600 hover:bg-teal-700 text-white font-semibold px-3 py-1.5 rounded-lg cursor-pointer">Ver rotas separadas</button>';
+        }
+        if (problems.length) {
+          html += '<ul class="list-disc pl-4 text-rose-700">' + problems.map(p => `<li>${escapeHtmlSafe(p)}</li>`).join('') + '</ul>';
+        }
+        box.innerHTML = html;
+        box.classList.remove('hidden');
+        const go = document.getElementById('btn-go-rotas');
+        if (go) go.addEventListener('click', () => switchTab('rotas'));
+      }
+
+      async function importFiles(fileList) {
+        const files = Array.from(fileList || []);
+        if (files.length === 0) return;
+        const entries = [];
+        const problems = [];
+        showToast('Lendo ' + files.length + ' arquivo(s)...');
+        for (const file of files) {
+          try {
+            const buffer = await file.arrayBuffer();
+            if (isZipName(file.name)) {
+              try {
+                const JSZip = await loadJSZip();
+                const zip = await JSZip.loadAsync(buffer);
+                const inner = Object.values(zip.files).filter(f => !f.dir && /\.(xml|csv|txt|tsv)$/i.test(f.name));
+                if (!inner.length) problems.push(`${file.name}: o .zip não tem arquivos XML.`);
+                for (const f of inner) entries.push({ name: f.name.split('/').pop(), buffer: await f.async('arraybuffer') });
+              } catch (err) {
+                problems.push(`${file.name}: não consegui abrir o .zip (${err.message}).`);
+              }
+            } else {
+              entries.push({ name: file.name, buffer });
+            }
+          } catch (err) {
+            problems.push(`${file.name}: erro ao ler o arquivo.`);
+          }
+        }
+        const parsed = parseImportEntries(entries);
+        problems.push(...parsed.problems);
+        const before = new Set(state.nfs.map(n => n.id));
+        const { added, skipped } = addUniqueNFs(parsed.notes);
+        saveState();
+        renderAll();
+        const addedNotes = state.nfs.filter(n => !before.has(n.id));
+        showImportResult(addedNotes, skipped, problems);
+        if (added > 0) showToast(`${added} nota(s) importada(s) e separada(s)!`);
+        else if (skipped > 0 && !problems.length) showToast(`Todas as ${skipped} nota(s) já estavam na lista.`, 'warn');
+        else showToast('Nenhuma nota importada. Veja o motivo na tela.', 'error');
+      }
+
+      document.getElementById('csv-file-input').addEventListener('change', async (e) => {
+        await importFiles(e.target.files);
+        e.target.value = '';
       });
+
+      (function setupDropZone() {
+        const zone = document.getElementById('xml-drop-zone');
+        zone.addEventListener('click', () => document.getElementById('csv-file-input').click());
+        ['dragenter', 'dragover'].forEach(ev => zone.addEventListener(ev, (e) => {
+          e.preventDefault();
+          zone.classList.add('border-teal-500', 'bg-teal-50');
+        }));
+        ['dragleave', 'drop'].forEach(ev => zone.addEventListener(ev, (e) => {
+          e.preventDefault();
+          zone.classList.remove('border-teal-500', 'bg-teal-50');
+        }));
+        zone.addEventListener('drop', (e) => importFiles(e.dataTransfer.files));
+        // Evita que soltar um arquivo fora da área abra o XML no navegador
+        window.addEventListener('dragover', (e) => e.preventDefault());
+        window.addEventListener('drop', (e) => e.preventDefault());
+      })();
 
       document.getElementById('quick-add-form').addEventListener('submit', (e) => {
         e.preventDefault();
