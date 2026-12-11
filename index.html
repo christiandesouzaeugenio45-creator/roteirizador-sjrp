@@ -1,0 +1,2282 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Roteirizador Dinâmico de Cargas & Rastreio</title>
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <style>
+    :root { --app-bg: #f1f5f9; }
+    body {
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+      background-color: var(--app-bg);
+      color: #0f172a;
+      transition: background-color .25s ease, color .25s ease;
+    }
+    .shadow-xs { box-shadow: 0 1px 2px rgba(15,23,42,.06); }
+
+    /* ---- Pill nav tabs ---- */
+    .nav-tab {
+      display: inline-flex; align-items: center; gap: .45rem;
+      padding: .5rem .9rem; border-radius: .65rem;
+      font-size: .82rem; font-weight: 600; color: #64748b;
+      white-space: nowrap; cursor: pointer; border: 1px solid transparent;
+      transition: all .18s ease;
+    }
+    .nav-tab:hover { background: #e2e8f0; color: #0f172a; }
+    .nav-tab-active { background: rgba(15,118,110,.10); color: #0f766e; border-color: rgba(15,118,110,.25); }
+    .nav-tab svg { width: 1rem; height: 1rem; flex: none; }
+    .tab-active { border-bottom: 2px solid #0f766e; color: #0f766e; font-weight: 600; }
+
+    @media print {
+      .no-print { display: none !important; }
+      body { background: #fff; }
+    }
+
+    /* ======================= DARK MODE ======================= */
+    body.dark { --app-bg: #0b1220; color: #e2e8f0; }
+    body.dark .nav-tab { color: #94a3b8; }
+    body.dark .nav-tab:hover { background: #1e293b; color: #f1f5f9; }
+    body.dark .nav-tab-active { background: rgba(20,184,166,.14); color: #5eead4; border-color: rgba(20,184,166,.35); }
+
+    body.dark .bg-white { background-color: #111c30 !important; }
+    body.dark .bg-slate-50,
+    body.dark .bg-slate-50\/70,
+    body.dark .bg-slate-50\/80 { background-color: #0f1a2b !important; }
+    body.dark .bg-slate-100 { background-color: #1e293b !important; }
+    body.dark .bg-slate-200 { background-color: #334155 !important; }
+
+    body.dark .text-slate-900 { color: #f1f5f9 !important; }
+    body.dark .text-slate-800 { color: #e2e8f0 !important; }
+    body.dark .text-slate-700 { color: #cbd5e1 !important; }
+    body.dark .text-slate-600 { color: #94a3b8 !important; }
+    body.dark .text-slate-500 { color: #94a3b8 !important; }
+    body.dark .text-slate-400 { color: #64748b !important; }
+
+    body.dark .border-slate-200,
+    body.dark .border-slate-100 { border-color: #1f2d45 !important; }
+    body.dark .border-slate-300 { border-color: #2a3a56 !important; }
+
+    body.dark input:not([type=checkbox]):not([type=radio]),
+    body.dark textarea, body.dark select {
+      background-color: #0f1a2b !important; color: #e2e8f0 !important; border-color: #2a3a56 !important;
+    }
+    body.dark input::placeholder, body.dark textarea::placeholder { color: #64748b !important; }
+    body.dark .focus\:bg-white:focus { background-color: #111c30 !important; }
+    body.dark input#tracking-threshold { background-color: #0b1220 !important; }
+
+    body.dark .bg-teal-50, body.dark .bg-teal-50\/50, body.dark .bg-teal-50\/70, body.dark .bg-teal-100 { background-color: rgba(20,184,166,.12) !important; }
+    body.dark .bg-amber-50, body.dark .bg-amber-50\/70, body.dark .bg-amber-100 { background-color: rgba(245,158,11,.14) !important; }
+    body.dark .bg-rose-50, body.dark .bg-rose-100 { background-color: rgba(244,63,94,.14) !important; }
+    body.dark .bg-emerald-50, body.dark .bg-emerald-100 { background-color: rgba(16,185,129,.14) !important; }
+    body.dark .bg-indigo-50 { background-color: rgba(99,102,241,.14) !important; }
+
+    body.dark .text-teal-800 { color: #5eead4 !important; }
+    body.dark .text-amber-800, body.dark .text-amber-900 { color: #fcd34d !important; }
+    body.dark .text-emerald-700, body.dark .text-emerald-800 { color: #6ee7b7 !important; }
+    body.dark .text-rose-600, body.dark .text-rose-700 { color: #fda4af !important; }
+
+    body.dark .border-teal-200 { border-color: rgba(20,184,166,.35) !important; }
+    body.dark .border-amber-200, body.dark .border-amber-300 { border-color: rgba(245,158,11,.35) !important; }
+    body.dark .border-emerald-200 { border-color: rgba(16,185,129,.35) !important; }
+
+    body.dark .shadow-xs, body.dark .shadow-sm { box-shadow: 0 1px 3px rgba(0,0,0,.5) !important; }
+
+    /* Dark map: tint the tiles, keep pins & outline crisp */
+    body.dark .leaflet-container { background: #0b1220 !important; }
+    body.dark .leaflet-tile { filter: brightness(.65) invert(1) contrast(.95) hue-rotate(180deg) saturate(.75); }
+    body.dark .leaflet-popup-content-wrapper,
+    body.dark .leaflet-popup-tip { background: #111c30 !important; color: #e2e8f0 !important; }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col">
+
+  <!-- Toast Container -->
+  <div id="toast-container" class="fixed bottom-4 right-4 z-50 flex flex-col gap-2 max-w-sm no-print"></div>
+
+  <!-- Header -->
+  <header class="bg-slate-900 text-white shadow-sm no-print">
+    <div class="max-w-7xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+      <div class="flex items-center gap-3">
+        <div class="bg-teal-500/20 border border-teal-400/30 p-2 rounded-lg">
+          <i data-lucide="truck" class="w-5 h-5 text-teal-300"></i>
+        </div>
+        <div>
+          <h1 class="text-base sm:text-lg font-bold leading-tight">Roteirizador Dinâmico de Cargas</h1>
+          <p class="text-xs text-slate-300">Partida: Araraquara &bull; Separação automática na hora para 1, 2, 3, 4+ carros</p>
+        </div>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-2">
+        <div class="flex items-center gap-1.5 bg-slate-800 border border-slate-700 rounded-lg px-2.5 py-1.5">
+          <i data-lucide="shield-alert" class="w-4 h-4 text-amber-400"></i>
+          <label for="tracking-threshold" class="text-xs text-slate-300 whitespace-nowrap">Limite sem rastreio R$</label>
+          <input id="tracking-threshold" type="number" step="1000" min="0" value="150000"
+            class="w-24 bg-slate-900 text-white text-xs font-semibold px-2 py-1 rounded border border-slate-600 focus:outline-none focus:border-teal-400" />
+        </div>
+
+        <button id="btn-load-sample" type="button"
+          class="inline-flex items-center gap-1.5 bg-teal-600 hover:bg-teal-500 text-white text-xs font-medium px-3 py-2 rounded-lg transition cursor-pointer">
+          <i data-lucide="sparkles" class="w-3.5 h-3.5"></i>
+          <span>Testar com Exemplo</span>
+        </button>
+
+        <button id="btn-export-csv" type="button"
+          class="inline-flex items-center gap-1.5 bg-slate-700 hover:bg-slate-600 text-white text-xs font-medium px-3 py-2 rounded-lg transition cursor-pointer">
+          <i data-lucide="download" class="w-3.5 h-3.5"></i>
+          <span>Exportar CSV</span>
+        </button>
+
+        <button id="btn-print" type="button"
+          class="inline-flex items-center gap-1.5 bg-slate-700 hover:bg-slate-600 text-white text-xs font-medium px-3 py-2 rounded-lg transition cursor-pointer">
+          <i data-lucide="printer" class="w-3.5 h-3.5"></i>
+          <span>Imprimir</span>
+        </button>
+
+        <button id="btn-theme-toggle" type="button" title="Alternar tema claro / escuro"
+          class="inline-flex items-center justify-center w-9 h-9 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition cursor-pointer">
+          <i data-lucide="moon" class="w-4 h-4"></i>
+        </button>
+      </div>
+    </div>
+
+    <!-- Navigation Tabs -->
+    <div class="bg-white border-b border-slate-200 text-slate-600 no-print">
+      <div class="max-w-7xl mx-auto px-4 flex gap-1.5 overflow-x-auto py-2">
+        <button data-view="rotas" type="button" class="nav-tab nav-tab-active">
+          <i data-lucide="split"></i><span>Separação do Dia</span>
+        </button>
+        <button data-view="importar" type="button" class="nav-tab">
+          <i data-lucide="file-up"></i><span>Alimentar / Importar XML</span>
+        </button>
+        <button data-view="mapa" type="button" class="nav-tab">
+          <i data-lucide="map"></i><span>Mapa</span>
+        </button>
+        <button data-view="testador" type="button" class="nav-tab">
+          <i data-lucide="compass"></i><span>Testador Rápido</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="flex-1 max-w-7xl w-full mx-auto px-4 py-5 space-y-5">
+
+    <!-- KPI Summary Bar -->
+    <section class="grid grid-cols-2 lg:grid-cols-4 gap-3">
+      <div class="bg-white border border-slate-200 rounded-xl p-3.5 shadow-xs">
+        <div class="flex items-center justify-between text-xs text-slate-500 mb-1">
+          <span>Notas Fiscais (NFs)</span>
+          <i data-lucide="file-text" class="w-4 h-4 text-slate-400"></i>
+        </div>
+        <div id="kpi-nfs" class="text-xl font-bold text-slate-900">0</div>
+        <div id="kpi-unassigned" class="text-xs text-slate-500 mt-0.5">0 sem rota</div>
+      </div>
+
+      <div class="bg-white border border-slate-200 rounded-xl p-3.5 shadow-xs">
+        <div class="flex items-center justify-between text-xs text-slate-500 mb-1">
+          <span>Total de Caixas</span>
+          <i data-lucide="package" class="w-4 h-4 text-slate-400"></i>
+        </div>
+        <div id="kpi-boxes" class="text-xl font-bold text-slate-900">0</div>
+        <div class="text-xs text-slate-500 mt-0.5">Soma de volumes</div>
+      </div>
+
+      <div class="bg-white border border-slate-200 rounded-xl p-3.5 shadow-xs">
+        <div class="flex items-center justify-between text-xs text-slate-500 mb-1">
+          <span>Valor Total da Carga</span>
+          <i data-lucide="dollar-sign" class="w-4 h-4 text-teal-600"></i>
+        </div>
+        <div id="kpi-value" class="text-xl font-bold text-slate-900">R$ 0,00</div>
+        <div class="text-xs text-slate-500 mt-0.5">Soma de todas as rotas</div>
+      </div>
+
+      <div id="kpi-alert-card" class="bg-white border border-slate-200 rounded-xl p-3.5 shadow-xs">
+        <div class="flex items-center justify-between text-xs text-slate-500 mb-1">
+          <span>Alertas de Rastreio</span>
+          <i data-lucide="alert-triangle" class="w-4 h-4 text-amber-500"></i>
+        </div>
+        <div id="kpi-alerts" class="text-xl font-bold text-emerald-700">0</div>
+        <div id="kpi-alerts-desc" class="text-xs text-slate-500 mt-0.5">Tudo dentro do limite</div>
+      </div>
+    </section>
+
+    <!-- TAB 1: SEPARAÇÃO DO DIA -->
+    <section id="view-rotas" class="space-y-5">
+
+      <!-- STEP 1: CARROS DE HOJE (1, 2, 3, 4+) -->
+      <div class="bg-white border border-slate-200 rounded-xl p-4 shadow-xs space-y-3 no-print">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 class="text-sm font-bold text-slate-900 flex items-center gap-2">
+              <span class="w-5 h-5 rounded-full bg-teal-600 text-white text-xs flex items-center justify-center font-bold">1</span>
+              Quantos carros vão sair hoje e quais cidades cada um faz?
+            </h2>
+            <p class="text-xs text-slate-500">
+              Sem regras fixas: monte a frota de hoje (1, 2, 3, 4 ou mais carros), marque se tem rastreador e coloque as cidades na sequência saindo de Araraquara.
+            </p>
+          </div>
+          <div class="flex flex-wrap items-center gap-1.5">
+            <span class="text-xs text-slate-500 mr-1">Carros hoje:</span>
+            <button type="button" data-preset-cars="1" class="preset-car-btn text-xs font-semibold px-2.5 py-1 rounded-lg border border-slate-300 bg-slate-50 hover:bg-teal-50 hover:border-teal-400 cursor-pointer">1</button>
+            <button type="button" data-preset-cars="2" class="preset-car-btn text-xs font-semibold px-2.5 py-1 rounded-lg border border-slate-300 bg-slate-50 hover:bg-teal-50 hover:border-teal-400 cursor-pointer">2</button>
+            <button type="button" data-preset-cars="3" class="preset-car-btn text-xs font-semibold px-2.5 py-1 rounded-lg border border-slate-300 bg-slate-50 hover:bg-teal-50 hover:border-teal-400 cursor-pointer">3</button>
+            <button type="button" data-preset-cars="4" class="preset-car-btn text-xs font-semibold px-2.5 py-1 rounded-lg border border-slate-300 bg-slate-50 hover:bg-teal-50 hover:border-teal-400 cursor-pointer">4</button>
+            <button id="btn-add-car" type="button" class="inline-flex items-center gap-1 text-xs font-semibold text-white bg-slate-800 hover:bg-slate-900 px-2.5 py-1 rounded-lg cursor-pointer">
+              <i data-lucide="plus" class="w-3.5 h-3.5"></i>
+              <span>+ Carro</span>
+            </button>
+          </div>
+        </div>
+
+        <div id="today-cars-grid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3"></div>
+      </div>
+
+      <!-- STEP 3: RESULTADO AUTOMÁTICO -->
+      <div class="flex flex-wrap items-center justify-between gap-2 no-print">
+        <div class="flex flex-wrap items-center gap-2">
+          <div class="relative">
+            <i data-lucide="search" class="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2.5"></i>
+            <input id="search-nfs" type="text" placeholder="Buscar NF, cliente, endereço ou cidade..."
+              class="pl-8 pr-3 py-1.5 text-xs bg-white border border-slate-300 rounded-lg w-64 focus:outline-none focus:border-teal-500" />
+          </div>
+          <label class="inline-flex items-center gap-1.5 text-xs text-slate-700 bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 cursor-pointer">
+            <input id="filter-alerts-only" type="checkbox" class="rounded text-rose-600" />
+            <span>Mostrar só alertas de rastreio</span>
+          </label>
+        </div>
+        <div class="flex items-center gap-2">
+          <button id="btn-auto-route-all" type="button"
+            class="inline-flex items-center gap-1.5 text-xs font-semibold text-white bg-teal-600 hover:bg-teal-700 px-3.5 py-1.5 rounded-lg transition cursor-pointer">
+            <i data-lucide="cpu" class="w-3.5 h-3.5"></i>
+            <span>Recalcular Carros</span>
+          </button>
+        </div>
+      </div>
+
+      <div id="routes-container" class="space-y-4"></div>
+
+    </section>
+
+    <!-- TAB: ALIMENTAR / IMPORTAR XML -->
+    <section id="view-importar" class="hidden space-y-5">
+      <!-- STEP 2: SUBIR NOTAS DE HOJE -->
+      <div class="bg-white border border-slate-200 rounded-xl p-4 shadow-xs no-print">
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+          <div>
+            <h2 class="text-sm font-bold text-slate-900 flex items-center gap-2">
+              <span class="w-5 h-5 rounded-full bg-teal-600 text-white text-xs flex items-center justify-center font-bold">2</span>
+              Subir Notas Fiscais do Dia
+            </h2>
+            <p class="text-xs text-slate-500">
+              Importe os arquivos XML das NFs, cole do Excel (<code class="bg-slate-100 px-1 rounded">NF | Cliente | Endereço | Cidade | Caixas | Valor</code>) ou adicione 1 nota rápida.
+            </p>
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <label class="inline-flex items-center gap-1.5 bg-teal-50 hover:bg-teal-100 text-teal-800 border border-teal-200 text-xs font-semibold px-3 py-1.5 rounded-lg cursor-pointer transition">
+              <i data-lucide="camera" class="w-3.5 h-3.5"></i>
+              <span>Foto DANFE (OCR)</span>
+              <input id="danfe-photo-input" type="file" accept="image/*" multiple class="hidden" />
+            </label>
+            <button id="btn-toggle-ai-key" type="button"
+              class="inline-flex items-center gap-1.5 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-xs font-semibold px-3 py-1.5 rounded-lg cursor-pointer transition">
+              <i data-lucide="key-round" class="w-3.5 h-3.5"></i>
+              <span id="ai-key-btn-label">Leitura por IA (Opcional)</span>
+            </button>
+            <label class="inline-flex items-center gap-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-medium px-3 py-1.5 rounded-lg cursor-pointer transition">
+              <i data-lucide="file-spreadsheet" class="w-3.5 h-3.5"></i>
+              <span>Importar XML (NF-e) ou CSV</span>
+              <input id="csv-file-input" type="file" accept=".xml,.csv,.txt,.tsv" multiple class="hidden" />
+            </label>
+            <button id="btn-clear-nfs" type="button"
+              class="inline-flex items-center gap-1 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-medium px-2.5 py-1.5 rounded-lg transition cursor-pointer">
+              <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+              <span>Zerar Notas</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- AI Vision Key Config Bar (Optional) -->
+        <div id="ai-key-panel" class="hidden mb-3 bg-amber-50/70 border border-amber-200 rounded-xl p-3 space-y-2">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="text-xs text-slate-700">
+              <strong class="text-amber-900">Leitura Inteligente por Foto (mesma precisão do chat):</strong>
+              cole uma vez sua chave gratuita do Google AI Studio para o app ler fotos deitadas ou com letra pequena sem errar. Fica salva só no seu navegador.
+            </div>
+            <span id="ai-key-status-badge" class="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-slate-200 text-slate-700">Modo básico (sem chave)</span>
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <input id="gemini-api-key-input" type="password" placeholder="Cole aqui sua chave AIza... do Google AI Studio"
+              class="flex-1 min-w-[220px] text-xs font-mono bg-white border border-amber-300 rounded-lg px-2.5 py-1.5 focus:outline-none focus:border-amber-500" />
+            <button id="btn-save-ai-key" type="button" class="bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold px-3 py-1.5 rounded-lg cursor-pointer">
+              Salvar Chave
+            </button>
+            <button id="btn-test-ai-key" type="button" class="bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold px-3 py-1.5 rounded-lg cursor-pointer">
+              Testar Chave
+            </button>
+            <button id="btn-clear-ai-key" type="button" class="bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 text-xs font-medium px-2.5 py-1.5 rounded-lg cursor-pointer">
+              Remover
+            </button>
+          </div>
+        </div>
+
+        <!-- OCR Photo Review Panel (unified with single Separar Tudo Automaticamente button below) -->
+        <div id="ocr-review-panel" class="hidden mb-3 border border-teal-200 bg-teal-50/50 rounded-xl p-3 space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="flex items-center gap-2">
+              <i data-lucide="scan-text" class="w-4 h-4 text-teal-700"></i>
+              <div>
+                <div id="ocr-status-title" class="text-xs font-bold text-slate-900">Leitura de Fotos (OCR)</div>
+                <div id="ocr-status-sub" class="text-[11px] text-slate-600">Confira os dados abaixo e clique em "Separar Tudo Automaticamente".</div>
+              </div>
+            </div>
+            <button id="btn-ocr-clear" type="button" class="text-xs font-medium text-slate-600 hover:text-slate-900 bg-white border border-slate-300 px-2.5 py-1 rounded-lg cursor-pointer">Limpar Prévia</button>
+          </div>
+          <div id="ocr-progress-wrap" class="hidden w-full bg-slate-200 rounded-full h-2 overflow-hidden">
+            <div id="ocr-progress-bar" class="bg-teal-600 h-2 transition-all" style="width: 0%"></div>
+          </div>
+          <div id="ocr-rows-container" class="space-y-2"></div>
+        </div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
+          <!-- Paste Box -->
+          <div class="lg:col-span-7 flex flex-col gap-2">
+            <textarea id="bulk-input" rows="4"
+              placeholder="Cole aqui as notas do dia (separadas por TAB do Excel, ponto e vírgula ou vírgula)...&#10;Ex: 472673; DROGARIA BARAO; Av. Anisio Haddad, 7195 - CEP 15090-365; São José do Rio Preto; 33; 24409,60"
+              class="w-full text-xs font-mono bg-slate-50 border border-slate-300 rounded-lg p-2.5 focus:outline-none focus:border-teal-500 focus:bg-white"></textarea>
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <span class="text-[11px] text-slate-500">O sistema cruza automaticamente cidade, eixo geográfico do endereço/CEP e teto de R$ 150 mil.</span>
+              <button id="btn-process-bulk" type="button"
+                class="inline-flex items-center gap-1.5 bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold px-4 py-2 rounded-lg transition cursor-pointer">
+                <i data-lucide="wand-2" class="w-3.5 h-3.5"></i>
+                <span>Separar Tudo Automaticamente</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Quick Single NF Add -->
+          <form id="quick-add-form" class="lg:col-span-5 bg-slate-50 border border-slate-200 rounded-lg p-3 space-y-2">
+            <div class="text-xs font-semibold text-slate-700 flex items-center gap-1.5">
+              <i data-lucide="plus-circle" class="w-3.5 h-3.5 text-teal-600"></i>
+              <span>Adicionar 1 Nota Rápida</span>
+            </div>
+            <div class="grid grid-cols-2 gap-2">
+              <input id="q-nf" type="text" placeholder="Nº NF (ex: 472673)" required
+                class="text-xs bg-white border border-slate-300 rounded px-2 py-1.5 focus:outline-none focus:border-teal-500" />
+              <input id="q-client" type="text" placeholder="Cliente (ex: Droga Raia)" required
+                class="text-xs bg-white border border-slate-300 rounded px-2 py-1.5 focus:outline-none focus:border-teal-500" />
+            </div>
+            <div class="grid grid-cols-2 gap-2">
+              <input id="q-address" type="text" placeholder="Endereço / CEP (ex: Av. Anisio Haddad, 7195)" required
+                class="text-xs bg-white border border-slate-300 rounded px-2 py-1.5 focus:outline-none focus:border-teal-500" />
+              <input id="q-city" type="text" placeholder="Cidade (ex: São José do Rio Preto)" required
+                class="text-xs bg-white border border-slate-300 rounded px-2 py-1.5 focus:outline-none focus:border-teal-500" />
+            </div>
+            <div class="grid grid-cols-2 gap-2 items-center">
+              <input id="q-boxes" type="number" min="1" value="1" placeholder="Caixas" required
+                class="text-xs bg-white border border-slate-300 rounded px-2 py-1.5 focus:outline-none focus:border-teal-500" />
+              <input id="q-value" type="number" min="0" step="0.01" placeholder="Valor R$" required
+                class="text-xs bg-white border border-slate-300 rounded px-2 py-1.5 focus:outline-none focus:border-teal-500" />
+            </div>
+            <button type="submit"
+              class="w-full bg-slate-800 hover:bg-slate-900 text-white text-xs font-semibold py-1.5 rounded-lg transition cursor-pointer">
+              + Adicionar e Roteirizar Agora
+            </button>
+          </form>
+        </div>
+      </div>
+
+    </section>
+
+    <!-- TAB: MAPA DE ENTREGAS -->
+    <section id="view-mapa" class="hidden space-y-5">
+      <!-- MAPA DE SÃO JOSÉ DO RIO PRETO -->
+      <div class="bg-white border border-slate-200 rounded-xl p-4 shadow-xs space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 class="text-sm font-bold text-slate-900 flex items-center gap-2">
+              <i data-lucide="map-pin" class="w-4 h-4 text-teal-600"></i>
+              Mapa de Entregas — São José do Rio Preto
+            </h2>
+            <p class="text-xs text-slate-500">
+              Mostra apenas as notas de São José do Rio Preto do dia, marcadas pela cor e número do carro.
+            </p>
+          </div>
+          <div id="map-legend" class="flex flex-wrap items-center gap-2"></div>
+        </div>
+        <div id="sjrp-map" class="w-full rounded-xl border border-slate-200 overflow-hidden z-0" style="height: 420px;"></div>
+        <div class="text-[11px] text-slate-500 flex flex-wrap items-center justify-between gap-2">
+          <span id="map-status">Suba notas de São José do Rio Preto para plotar os pinos no mapa.</span>
+          <button id="btn-center-sjrp" type="button" class="text-[11px] font-semibold text-teal-700 hover:underline cursor-pointer">
+            Centralizar em São José do Rio Preto
+          </button>
+        </div>
+      </div>
+
+    </section>
+
+    <!-- TAB: TESTADOR RÁPIDO -->
+    <section id="view-testador" class="hidden space-y-5">
+      <div class="bg-white border border-slate-200 rounded-xl p-4 shadow-xs space-y-3">
+        <div>
+          <h2 class="text-sm font-bold text-slate-900 flex items-center gap-2">
+            <i data-lucide="compass" class="w-4 h-4 text-teal-600"></i>
+            Testador Rápido de Endereço / Cidade nos Carros de Hoje
+          </h2>
+          <p class="text-xs text-slate-500">
+            Digite qualquer endereço ou cidade para ver em qual dos carros configurados hoje ele cairia (sem adicionar nenhuma nota na lista real). Se não tiver CEP, clique em "Buscar CEP" para consultar o bairro real em São José do Rio Preto.
+          </p>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
+          <input id="sim-address" type="text" placeholder="Endereço ou CEP (ex: Rua Pernambuco ou Av. Anisio Haddad, 7195)"
+            class="sm:col-span-5 text-xs bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 focus:outline-none focus:border-teal-500" />
+          <input id="sim-city" type="text" value="São José do Rio Preto" placeholder="Cidade"
+            class="sm:col-span-3 text-xs bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 focus:outline-none focus:border-teal-500" />
+          <button id="btn-sim-viacep" type="button"
+            class="sm:col-span-2 text-xs font-semibold bg-slate-800 hover:bg-slate-900 text-white rounded-lg px-3 py-2 transition cursor-pointer">
+            Buscar CEP (ViaCEP)
+          </button>
+          <div id="sim-result" class="sm:col-span-12 text-xs font-medium bg-slate-100 text-slate-700 rounded-lg px-3 py-2.5">
+            Digite um endereço ou cidade para testar...
+          </div>
+        </div>
+      </div>
+    </section>
+
+  </main>
+
+  <script>
+    (function () {
+      const STORAGE_KEY = 'roteirizador_dinamico_v7';
+
+      // Regional corridor knowledge around Araraquara -> São José do Rio Preto
+      const CORRIDOR_CITIES = {
+        noroeste: [
+          'mirassol', 'balsamo', 'tanabi', 'cosmorama', 'votuporanga', 'valentim gentil',
+          'fernandopolis', 'estrela doeste', 'jales', 'urania', 'santa fe do sul',
+          'ilha solteira', 'andradina', 'pereira barreto', 'monte aprazivel', 'nhandeara',
+          'macaubal', 'neves paulista', 'poloni', 'auriflama', 'general salgado', 'sud mennucci',
+          'sebastianopolis do sul', 'floreal', 'meridiano', 'pedranopolis', 'itapura'
+        ],
+        norte_leste: [
+          'onda verde', 'nova granada', 'palestina', 'icem', 'orindiúva', 'orindiuva',
+          'paulo de faria', 'guapiacu', 'olimpia', 'severinia', 'cajobi', 'barretos',
+          'bebedouro', 'colina', 'guaira', 'altair', 'guaraci', 'tabapua', 'riolandia'
+        ],
+        sul_centro: [
+          'araraquara', 'matao', 'taquaritinga', 'catanduva', 'pindorama', 'santa adelia',
+          'itajobi', 'urupes', 'novo horizonte', 'cedral', 'uchoa', 'ibira', 'potirendaba',
+          'bady bassitt', 'nova alianca', 'mendonca', 'adolfo', 'jose bonifacio', 'ubarana',
+          'sales', 'promissao', 'lins', 'aracatuba', 'penapolis', 'birigui', 'itapolis'
+        ]
+      };
+
+      // Geographic zones of São José do Rio Preto (CEP prefixes + main streets/neighborhoods -> corridor affinity)
+      const SJRP_ZONES = [
+        {
+          corridor: 'noroeste',
+          label: 'Eixo Oeste / Noroeste (Faria Lima / Anísio Haddad / José Munia / JK / Mirassol)',
+          ceps: ['15085', '15090', '15091', '15092', '15093', '15060', '15061', '15063', '15040', '15041', '15042', '15043', '15044', '15045', '15046', '15047'],
+          terms: [
+            'brigadeiro faria lima', 'brg. faria lima', 'faria lima', 'anisio haddad', 'jose munia',
+            'benedito rodrigues lisboa', 'francisco das chagas', 'francisco das chargas', 'juscelino kubitschek',
+            'jusckubitsh', 'teodoro delmonte', 'amadeu segundo cherubini', 'francisco cal', 'rolemberg sampaio',
+            'francisco giglioti', 'ishiti egami', 'agostinho francisco lopes', 'vila sao jose', 'jardim vivendas',
+            'aclimacao', 'francisco fernandes', 'universitario', 'panorama', 'redentor', 'bosque das vivendas',
+            'sao manoel', 'santa candida', 'pinheiros', 'maracana', 'quinta do lago', 'eldorado', 'euclides da cunha',
+            'zona norte', 'solo sagrado', 'joao paulo ii'
+          ]
+        },
+        {
+          corridor: 'norte_leste',
+          label: 'Eixo Norte / Leste (Murchid Homsi / Danilo Galeazzi / Mançor Daud / Olímpia)',
+          ceps: ['15050', '15051', '15052', '15053', '15054', '15055', '15056', '15057', '15070', '15030', '15035', '15020'],
+          terms: [
+            'murchid homsi', 'antonio bahia monteiro', 'danilo galeazzi', 'mancor daud', 'seyon',
+            'maria candida', 'sao deocleciano', 'maceno', 'vila toninho', 'estancia santa clara'
+          ]
+        },
+        {
+          corridor: 'sul_centro',
+          label: 'Eixo Centro / Sul (Redentora / Vila Imperial / Boa Vista / Washington Luís)',
+          ceps: ['15010', '15013', '15014', '15015', '15025', '15080', '15081', '15084'],
+          terms: [
+            'bernardino de campos', 'xv de novembro', 'ondina', 'luiz de camoes', 'pernambuco',
+            'cila', 'constituicao', 'independencia', 'jorge tibirica', 'bady bassitt', 'alberto andalo',
+            'redentora', 'vila imperial', 'boa vista', 'santa cruz', 'centro', 'washington luis',
+            'potirendaba', 'tarraf'
+          ]
+        }
+      ];
+
+      function getTrackedMode(car) {
+        if (!car) return 'unknown';
+        if (car.tracked === true || car.tracked === 'yes') return 'yes';
+        if (car.tracked === false || car.tracked === 'no') return 'no';
+        return 'unknown';
+      }
+
+      function getVehicleType(car) {
+        return car && car.vehicleType === 'van' ? 'van' : 'car';
+      }
+
+      function createDefaultCar(index) {
+        return {
+          id: 'car_' + (index + 1) + '_' + Math.random().toString(36).slice(2, 6),
+          name: `Carro ${index + 1}`,
+          tracked: 'unknown',
+          vehicleType: 'car',
+          cities: []
+        };
+      }
+
+      const SAMPLE_NFS = [
+        { id: 's1', nf: '472673', client: 'Drogaria Barão Ltda ME', address: 'Av. Brg. Faria Lima - Vila Sao Jose - CEP 15090-000', city: 'São José do Rio Preto', boxes: 33, value: 24409.60, manualCarId: null },
+        { id: 's2', nf: '472674', client: 'Hospital Oncológico', address: 'Av. Anísio Haddad, 7195 - Universitário - CEP 15090-365', city: 'São José do Rio Preto', boxes: 8, value: 185000, manualCarId: null },
+        { id: 's3', nf: '472675', client: 'Farmácia Central', address: 'R. Pernambuco - Vila Redentora - CEP 15015-770', city: 'São José do Rio Preto', boxes: 12, value: 38900, manualCarId: null },
+        { id: 's4', nf: '472676', client: 'Drogaria Leste', address: 'Av. Murchid Homsi, 1400 - Mançor Daud - CEP 15070-650', city: 'São José do Rio Preto', boxes: 10, value: 42100, manualCarId: null },
+        { id: 's5', nf: '472677', client: 'Santa Casa Ilha', address: 'Rua Tiradentes, 320', city: 'Ilha Solteira', boxes: 9, value: 32000, manualCarId: null },
+        { id: 's6', nf: '472678', client: 'Droga Raia', address: 'Av. Aurora Forti Neves, 500', city: 'Olímpia', boxes: 14, value: 54000, manualCarId: null },
+        { id: 's7', nf: '472679', client: 'Hospital Catanduva', address: 'Rua Brasil, 890', city: 'Catanduva', boxes: 15, value: 162000, manualCarId: null }
+      ];
+
+      let state = {
+        threshold: 150000,
+        cars: [createDefaultCar(0), createDefaultCar(1), createDefaultCar(2)],
+        nfs: [],
+        assignments: {}, // nf.id -> { carId, reason }
+        searchQuery: '',
+        alertsOnly: false
+      };
+
+      function loadState() {
+        try {
+          const raw = localStorage.getItem(STORAGE_KEY);
+          if (raw) {
+            const parsed = JSON.parse(raw);
+            if (Array.isArray(parsed.cars) && parsed.cars.length > 0) state.cars = parsed.cars;
+            if (Array.isArray(parsed.nfs)) state.nfs = parsed.nfs;
+            if (typeof parsed.threshold === 'number') state.threshold = parsed.threshold;
+          }
+        } catch (e) {}
+      }
+
+      function saveState() {
+        try {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify({
+            threshold: state.threshold,
+            cars: state.cars,
+            nfs: state.nfs
+          }));
+        } catch (e) {}
+      }
+
+      function normalizeText(str) {
+        return (str || '')
+          .toString()
+          .normalize('NFD')
+          .replace(/[\u0300-\u036f]/g, '')
+          .toLowerCase()
+          .trim();
+      }
+
+      function formatBRL(val) {
+        return (Number(val) || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+      }
+
+      function showToast(msg, type) {
+        const container = document.getElementById('toast-container');
+        const el = document.createElement('div');
+        const colors = type === 'error'
+          ? 'bg-rose-700 text-white'
+          : type === 'warn'
+          ? 'bg-amber-600 text-white'
+          : 'bg-slate-900 text-white';
+        el.className = `${colors} text-xs font-medium px-3.5 py-2.5 rounded-lg shadow-lg flex items-center gap-2 transition-opacity`;
+        el.textContent = msg;
+        container.appendChild(el);
+        setTimeout(() => {
+          el.style.opacity = '0';
+          setTimeout(() => el.remove(), 300);
+        }, 3200);
+      }
+
+      function getCarCorridors(car) {
+        const scores = { noroeste: 0, norte_leste: 0, sul_centro: 0 };
+        car.cities.forEach(c => {
+          const nc = normalizeText(c);
+          if (!nc || nc.includes('rio preto')) return;
+          for (const [corr, list] of Object.entries(CORRIDOR_CITIES)) {
+            if (list.some(item => nc === item || nc.includes(item) || item.includes(nc))) {
+              scores[corr] += 1;
+            }
+          }
+        });
+        return scores;
+      }
+
+      function detectSJRPZone(address) {
+        const normAddr = normalizeText(address);
+        const cepMatch = normAddr.match(/\b(15[01]\d{2})(?:-?\d{3})?\b/);
+        const cepPrefix = cepMatch ? cepMatch[1] : null;
+
+        for (const zone of SJRP_ZONES) {
+          if (cepPrefix && zone.ceps.includes(cepPrefix)) {
+            return { corridor: zone.corridor, reason: `CEP ${cepPrefix} (${zone.label.split('(')[0].trim()})` };
+          }
+          for (const term of zone.terms) {
+            if (normAddr.includes(term)) {
+              return { corridor: zone.corridor, reason: `Eixo "${term}"` };
+            }
+          }
+        }
+        // Fallback by closest CEP prefix
+        if (cepPrefix) {
+          const target = parseInt(cepPrefix, 10);
+          let bestZone = null;
+          let bestDiff = Infinity;
+          for (const zone of SJRP_ZONES) {
+            for (const c of zone.ceps) {
+              const diff = Math.abs(target - parseInt(c, 10));
+              if (diff < bestDiff) {
+                bestDiff = diff;
+                bestZone = zone;
+              }
+            }
+          }
+          if (bestZone) {
+            return { corridor: bestZone.corridor, reason: `Proximidade CEP ${cepPrefix}` };
+          }
+        }
+        return null;
+      }
+
+      function canonicalCity(cityStr) {
+        const nc = normalizeText(cityStr).replace(/\./g, '').trim();
+        if (!nc) return '';
+        if (nc === 'sjrp' || nc === 's j rio preto' || nc === 's j do rio preto' || nc === 'rio preto' || nc.includes('sao jose do rio preto')) {
+          return 'sao jose do rio preto';
+        }
+        return nc;
+      }
+
+      function carHasCity(car, nfCity) {
+        const target = canonicalCity(nfCity);
+        if (!target) return false;
+        return car.cities.some(c => {
+          const cc = canonicalCity(c);
+          return cc && (target === cc || target.includes(cc) || cc.includes(target));
+        });
+      }
+
+      // Dynamic automatic routing across ALL of today's active cars, keeping same-client NFs grouped & protecting tracking limit
+      function computeAllAssignments() {
+        const assignments = {};
+        const carValueSum = {};
+        const carBoxSum = {};
+        const clientCarMap = {}; // keeps multiple NFs of the same client on the same car
+        state.cars.forEach(c => {
+          carValueSum[c.id] = 0;
+          carBoxSum[c.id] = 0;
+        });
+
+        const activeCars = state.cars.filter(c => c.cities.length > 0);
+        const poolCars = activeCars.length > 0 ? activeCars : state.cars;
+
+        const clientTotalBoxes = {};
+        state.nfs.forEach(n => {
+          const ck = normalizeText(n.client);
+          if (ck) clientTotalBoxes[ck] = (clientTotalBoxes[ck] || 0) + (Number(n.boxes) || 0);
+        });
+
+        const sorted = [...state.nfs].sort((a, b) => {
+          const boxDiff = (Number(b.boxes) || 0) - (Number(a.boxes) || 0);
+          if (boxDiff !== 0) return boxDiff;
+          return (Number(b.value) || 0) - (Number(a.value) || 0);
+        });
+
+        const remaining = [];
+        for (const nf of sorted) {
+          if (nf.manualCarId && state.cars.some(c => c.id === nf.manualCarId)) {
+            assignments[nf.id] = { carId: nf.manualCarId, reason: 'Definido manualmente' };
+            carValueSum[nf.manualCarId] += Number(nf.value) || 0;
+            carBoxSum[nf.manualCarId] += Number(nf.boxes) || 0;
+            const ck = normalizeText(nf.client);
+            if (ck) clientCarMap[ck] = nf.manualCarId;
+            continue;
+          }
+
+          if (poolCars.length === 1) {
+            const onlyCar = poolCars[0];
+            assignments[nf.id] = { carId: onlyCar.id, reason: 'Único carro ativo com rota hoje' };
+            carValueSum[onlyCar.id] += Number(nf.value) || 0;
+            carBoxSum[onlyCar.id] += Number(nf.boxes) || 0;
+            continue;
+          }
+
+          const cityMatches = poolCars.filter(car => carHasCity(car, nf.city));
+
+          if (cityMatches.length === 1) {
+            const chosen = cityMatches[0];
+            assignments[nf.id] = { carId: chosen.id, reason: `Cidade na rota: ${nf.city}` };
+            carValueSum[chosen.id] += Number(nf.value) || 0;
+            carBoxSum[chosen.id] += Number(nf.boxes) || 0;
+            const ck = normalizeText(nf.client);
+            if (ck) clientCarMap[ck] = chosen.id;
+          } else {
+            remaining.push({ nf, candidates: cityMatches.length > 1 ? cityMatches : poolCars });
+          }
+        }
+
+        for (const { nf, candidates } of remaining) {
+          const nfVal = Number(nf.value) || 0;
+          const zoneInfo = detectSJRPZone(nf.address);
+          const clientKey = normalizeText(nf.client);
+          const preferredClientCarId = clientKey ? clientCarMap[clientKey] : null;
+
+          let bestCar = null;
+          let bestScore = -Infinity;
+          let bestReason = 'Rota disponível';
+
+          const hasVan = candidates.some(c => getVehicleType(c) === 'van');
+          const hasSmallCar = candidates.some(c => getVehicleType(c) === 'car');
+          const nfBoxes = Number(nf.boxes) || 0;
+          const totalClientBx = clientKey ? (clientTotalBoxes[clientKey] || nfBoxes) : nfBoxes;
+          const isVeryHeavy = nfBoxes >= 25 || totalClientBx >= 30;
+          const isMediumHeavy = !isVeryHeavy && (nfBoxes >= 12 || totalClientBx >= 18);
+          const isLight = nfBoxes <= 5 && totalClientBx < 15;
+
+          for (const car of candidates) {
+            let score = 0;
+            let reasonParts = [];
+
+            if (hasVan && hasSmallCar) {
+              const vType = getVehicleType(car);
+              if (isVeryHeavy) {
+                if (vType === 'van') {
+                  score += 600;
+                  reasonParts.push('Van/Caminhão (volumetria alta)');
+                } else {
+                  score -= 200;
+                }
+              } else if (isMediumHeavy && vType === 'van') {
+                score += 120;
+                reasonParts.push('Preferência Van/Caminhão');
+              } else if (isLight && vType === 'car') {
+                score += 80;
+              }
+            }
+
+            const mode = getTrackedMode(car);
+            const projectedVal = carValueSum[car.id] + nfVal;
+            if (mode === 'no' && state.threshold > 0 && projectedVal >= state.threshold) {
+              score -= 100000;
+            } else if (mode === 'yes' && nfVal >= state.threshold) {
+              score += 500;
+              reasonParts.push('Carro rastreado');
+            }
+
+            if (preferredClientCarId && car.id === preferredClientCarId) {
+              score += 300;
+              reasonParts.push('Mesmo cliente agrupado');
+            }
+
+            if (zoneInfo) {
+              const corrScores = getCarCorridors(car);
+              const affinity = corrScores[zoneInfo.corridor] || 0;
+              if (affinity > 0) {
+                score += affinity * 100;
+                reasonParts.push(zoneInfo.reason);
+              }
+            }
+
+            score -= carBoxSum[car.id] * 0.2;
+
+            if (score > bestScore) {
+              bestScore = score;
+              bestCar = car;
+              bestReason = reasonParts.length ? reasonParts.join(' • ') : (zoneInfo ? zoneInfo.reason : 'Rota disponível');
+            }
+          }
+
+          if (bestCar) {
+            assignments[nf.id] = { carId: bestCar.id, reason: bestReason };
+            carValueSum[bestCar.id] += nfVal;
+            carBoxSum[bestCar.id] += Number(nf.boxes) || 0;
+            if (clientKey && !clientCarMap[clientKey]) clientCarMap[clientKey] = bestCar.id;
+          } else {
+            assignments[nf.id] = { carId: 'unassigned', reason: 'Sem carro disponível' };
+          }
+        }
+
+        state.assignments = assignments;
+      }
+
+      function normalizeNFKey(nfStr) {
+        const cleaned = (nfStr || '').toString().trim().toLowerCase();
+        if (!cleaned) return '';
+        if (/^\d+$/.test(cleaned)) return String(parseInt(cleaned, 10));
+        return cleaned;
+      }
+
+      function addUniqueNFs(items) {
+        const existingKeys = new Set(state.nfs.map(n => normalizeNFKey(n.nf)).filter(Boolean));
+        const toAdd = [];
+        let skipped = 0;
+        for (const item of items) {
+          const key = normalizeNFKey(item.nf);
+          if (key && existingKeys.has(key)) {
+            skipped++;
+            continue;
+          }
+          if (key) existingKeys.add(key);
+          toAdd.push(item);
+        }
+        if (toAdd.length > 0) {
+          state.nfs = [...toAdd, ...state.nfs];
+        }
+        return { added: toAdd.length, skipped };
+      }
+
+      function parseNumberBR(raw) {
+        if (typeof raw === 'number') return raw;
+        let s = (raw || '').toString().replace(/R\$/gi, '').trim();
+        if (s.includes(',') && s.includes('.')) s = s.replace(/\./g, '').replace(',', '.');
+        else if (s.includes(',')) s = s.replace(',', '.');
+        const n = parseFloat(s.replace(/[^\d.-]/g, ''));
+        return isNaN(n) ? 0 : n;
+      }
+
+      function parseBulkText(text) {
+        const lines = text.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+        const added = [];
+        lines.forEach((line, idx) => {
+          let parts;
+          if (line.includes('\t')) parts = line.split('\t');
+          else if (line.includes(';')) parts = line.split(';');
+          else if (line.includes('|')) parts = line.split('|');
+          else parts = line.split(',');
+
+          parts = parts.map(p => p.trim());
+          if (idx === 0 && normalizeText(parts[0]) === 'nf') return;
+          if (parts.length < 3) return;
+
+          added.push({
+            id: 'nf_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7),
+            nf: parts[0] || `NF-${idx + 1}`,
+            client: parts[1] || 'Cliente não informado',
+            address: parts[2] || '',
+            city: parts[3] || '',
+            boxes: Math.max(1, Math.round(parseNumberBR(parts[4]) || 1)),
+            value: parseNumberBR(parts[5] || 0),
+            manualCarId: null
+          });
+        });
+        return added;
+      }
+
+      function getXmlTagText(parent, tagName) {
+        if (!parent) return '';
+        const els = parent.getElementsByTagName(tagName);
+        if (els && els.length > 0) return (els[0].textContent || '').trim();
+        return '';
+      }
+
+      function parseNFeXML(xmlText) {
+        try {
+          const parser = new DOMParser();
+          const doc = parser.parseFromString(xmlText, 'text/xml');
+          const infNFe = doc.getElementsByTagName('infNFe')[0] || doc.documentElement;
+          if (!infNFe) return null;
+
+          const ide = infNFe.getElementsByTagName('ide')[0];
+          const dest = infNFe.getElementsByTagName('dest')[0];
+          const enderDest = dest ? dest.getElementsByTagName('enderDest')[0] : null;
+          const total = infNFe.getElementsByTagName('ICMSTot')[0];
+          const vols = infNFe.getElementsByTagName('vol');
+
+          const nf = getXmlTagText(ide, 'nNF');
+          const client = getXmlTagText(dest, 'xNome');
+          if (!nf && !client) return null;
+
+          const lgr = getXmlTagText(enderDest, 'xLgr');
+          const nro = getXmlTagText(enderDest, 'nro');
+          const bairro = getXmlTagText(enderDest, 'xBairro');
+          const cep = getXmlTagText(enderDest, 'CEP');
+          const city = getXmlTagText(enderDest, 'xMun');
+          const address = [lgr + (nro ? ', ' + nro : ''), bairro, cep ? 'CEP ' + cep : ''].filter(Boolean).join(' - ');
+
+          const value = parseFloat(getXmlTagText(total, 'vNF')) || 0;
+          let boxes = 0;
+          for (let i = 0; i < vols.length; i++) boxes += parseInt(getXmlTagText(vols[i], 'qVol'), 10) || 0;
+          if (boxes <= 0) boxes = 1;
+
+          return {
+            id: 'nf_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7),
+            nf: nf || 'S/N',
+            client: client || 'Cliente XML',
+            address: address || 'Endereço não informado',
+            city: city || '',
+            boxes,
+            value,
+            manualCarId: null
+          };
+        } catch (err) {
+          return null;
+        }
+      }
+
+      const CAR_COLORS = [
+        { bg: '#0d9488', text: '#ffffff', name: 'Teal' },
+        { bg: '#2563eb', text: '#ffffff', name: 'Azul' },
+        { bg: '#9333ea', text: '#ffffff', name: 'Roxo' },
+        { bg: '#ea580c', text: '#ffffff', name: 'Laranja' },
+        { bg: '#db2777', text: '#ffffff', name: 'Rosa' },
+        { bg: '#4f46e5', text: '#ffffff', name: 'Índigo' }
+      ];
+
+      const SJRP_CENTER = [-20.8202, -49.3797];
+      const SJRP_BOUNDARY = [[-20.68363,-49.29741],[-20.68412,-49.28916],[-20.67734,-49.27564],[-20.68035,-49.26572],[-20.68533,-49.27298],[-20.69278,-49.27015],[-20.70251,-49.27349],[-20.7139,-49.27093],[-20.7413,-49.27557],[-20.76103,-49.28232],[-20.76999,-49.28174],[-20.78658,-49.27798],[-20.78922,-49.27792],[-20.78998,-49.27704],[-20.79186,-49.27486],[-20.79384,-49.27229],[-20.81192,-49.27119],[-20.83572,-49.27133],[-20.8498,-49.25762],[-20.86258,-49.25576],[-20.87076,-49.26745],[-20.88111,-49.27272],[-20.8755,-49.29065],[-20.88547,-49.30083],[-20.89057,-49.30297],[-20.89068,-49.30792],[-20.89519,-49.31375],[-20.91114,-49.31618],[-20.92387,-49.33281],[-20.93143,-49.33129],[-20.93246,-49.34173],[-20.93158,-49.34608],[-20.92644,-49.35311],[-20.92653,-49.35897],[-20.92087,-49.36092],[-20.92356,-49.36773],[-20.91906,-49.37678],[-20.91103,-49.38276],[-20.90757,-49.39202],[-20.90816,-49.40552],[-20.91839,-49.41583],[-20.91098,-49.42035],[-20.90534,-49.41962],[-20.90002,-49.41854],[-20.89495,-49.42957],[-20.89314,-49.43187],[-20.89023,-49.43357],[-20.88487,-49.43732],[-20.87912,-49.43628],[-20.87756,-49.43177],[-20.85437,-49.43313],[-20.84636,-49.43793],[-20.84353,-49.4386],[-20.83893,-49.44088],[-20.83826,-49.44114],[-20.83527,-49.44248],[-20.83195,-49.44347],[-20.81996,-49.44818],[-20.81614,-49.44968],[-20.81328,-49.4508],[-20.79085,-49.45941],[-20.77598,-49.45018],[-20.75016,-49.44278],[-20.74464,-49.44281],[-20.73128,-49.45855],[-20.70793,-49.46279],[-20.68489,-49.46065],[-20.68711,-49.45361],[-20.69512,-49.4462],[-20.69905,-49.42893],[-20.70927,-49.42413],[-20.72556,-49.42824],[-20.73017,-49.42437],[-20.73042,-49.41684],[-20.71599,-49.41119],[-20.70486,-49.39761],[-20.70937,-49.38772],[-20.71665,-49.3848],[-20.72275,-49.36738],[-20.70033,-49.35348],[-20.69018,-49.35334],[-20.68662,-49.34639],[-20.67596,-49.3469],[-20.67144,-49.36106],[-20.63488,-49.35166],[-20.64288,-49.34503],[-20.66231,-49.34556],[-20.67592,-49.32691],[-20.68363,-49.29741]];
+      let sjrpMap = null;
+      let sjrpMarkerLayer = null;
+      let sjrpBoundaryLayer = null;
+      let geocodeCache = {};
+      let mapFilterCarId = 'all';
+
+      const SJRP_BOUNDS = [[-20.99, -49.56], [-20.56, -49.18]];
+
+      function initMap() {
+        if (sjrpMap || typeof L === 'undefined') return;
+        const mapEl = document.getElementById('sjrp-map');
+        if (!mapEl) return;
+        sjrpMap = L.map('sjrp-map', {
+          center: SJRP_CENTER,
+          zoom: 13,
+          minZoom: 11,
+          maxZoom: 18,
+          maxBounds: SJRP_BOUNDS,
+          maxBoundsViscosity: 1.0
+        });
+        L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}', {
+          attribution: 'Tiles &copy; Esri',
+          maxZoom: 19
+        }).addTo(sjrpMap);
+        sjrpMarkerLayer = L.layerGroup().addTo(sjrpMap);
+        drawBoundary();
+        fitSJRP();
+      }
+
+      function drawBoundary() {
+        if (!sjrpMap || sjrpBoundaryLayer || typeof SJRP_BOUNDARY === 'undefined') return;
+        sjrpBoundaryLayer = L.polygon(SJRP_BOUNDARY, {
+          color: '#0d9488', weight: 3, opacity: 0.9,
+          fillColor: '#14b8a6', fillOpacity: 0.06,
+          dashArray: '6 5', interactive: false
+        }).addTo(sjrpMap);
+      }
+
+      function fitSJRP() {
+        if (sjrpMap && sjrpBoundaryLayer) {
+          sjrpMap.fitBounds(sjrpBoundaryLayer.getBounds(), { padding: [20, 20] });
+        } else if (sjrpMap) {
+          sjrpMap.setView(SJRP_CENTER, 12);
+        }
+      }
+
+      async function geocodeSJRPAddress(address) {
+        const key = normalizeText(address);
+        if (geocodeCache[key]) return geocodeCache[key];
+
+        try {
+          const cleanAddr = (address || '').replace(/CEP\s*/gi, '').trim();
+          const query = `${cleanAddr}, São José do Rio Preto, SP, Brasil`;
+          const url = `https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer/findAddressCandidates?SingleLine=${encodeURIComponent(query)}&location=-49.3797,-20.8202&f=json`;
+          const resp = await fetch(url);
+          if (resp.ok) {
+            const data = await resp.json();
+            if (data.candidates && data.candidates.length > 0) {
+              const loc = data.candidates[0].location;
+              // Ensure result is actually in SJRP area (~25km radius)
+              if (Math.abs(loc.y - SJRP_CENTER[0]) < 0.25 && Math.abs(loc.x - SJRP_CENTER[1]) < 0.25) {
+                const res = { lat: loc.y, lng: loc.x, approx: false };
+                geocodeCache[key] = res;
+                return res;
+              }
+            }
+          }
+        } catch (err) {
+          // Fall back to zone coordinates
+        }
+
+        // Approximate fallback based on SJRP zone so pin still appears clearly on the map
+        const zone = detectSJRPZone(address);
+        let lat = SJRP_CENTER[0];
+        let lng = SJRP_CENTER[1];
+        if (zone) {
+          if (zone.corridor === 'noroeste') { lat = -20.838; lng = -49.405; }
+          else if (zone.corridor === 'norte_leste') { lat = -20.795; lng = -49.365; }
+          else if (zone.corridor === 'sul_centro') { lat = -20.818; lng = -49.378; }
+        }
+        // Small deterministic jitter so multiple fallback pins don't overlap identically
+        let hash = 0;
+        for (let i = 0; i < key.length; i++) hash = ((hash << 5) - hash) + key.charCodeAt(i);
+        const jitterLat = ((hash % 100) / 100) * 0.008;
+        const jitterLng = (((hash >> 4) % 100) / 100) * 0.008;
+        const fallback = { lat: lat + jitterLat, lng: lng + jitterLng, approx: true };
+        geocodeCache[key] = fallback;
+        return fallback;
+      }
+
+      async function renderSJRPMap() {
+        initMap();
+        if (!sjrpMap || !sjrpMarkerLayer) return;
+
+        // Render legend with car filter pills
+        const legendEl = document.getElementById('map-legend');
+        legendEl.innerHTML = `
+          <button type="button" data-map-filter="all" class="text-[11px] font-semibold px-2.5 py-1 rounded-full border cursor-pointer ${mapFilterCarId === 'all' ? 'bg-slate-900 text-white border-slate-900' : 'bg-white text-slate-700 border-slate-300'}">Todos</button>
+          ${state.cars.map((car, idx) => {
+            const col = CAR_COLORS[idx % CAR_COLORS.length];
+            const active = mapFilterCarId === car.id;
+            return `<button type="button" data-map-filter="${car.id}" class="inline-flex items-center gap-1.5 text-[11px] font-semibold px-2.5 py-1 rounded-full border cursor-pointer ${active ? 'ring-2 ring-slate-900' : ''}" style="background:${col.bg}; color:${col.text}; border-color:${col.bg};">
+              <span>${idx + 1}</span>
+              <span>${car.name}</span>
+            </button>`;
+          }).join('')}
+        `;
+
+        const sjrpNfs = state.nfs.filter(nf => {
+          const nc = normalizeText(nf.city);
+          return !nc || nc.includes('rio preto') || nc.includes('sjrp');
+        });
+
+        sjrpMarkerLayer.clearLayers();
+        const statusEl = document.getElementById('map-status');
+
+        if (sjrpNfs.length === 0) {
+          fitSJRP();
+          statusEl.innerHTML = '<span>Nenhuma nota de São José do Rio Preto carregada hoje.</span>';
+          return;
+        }
+
+        statusEl.innerHTML = `<span>Localizando ${sjrpNfs.length} endereço(s) em São José do Rio Preto...</span>`;
+        const bounds = [];
+        let approxCount = 0;
+
+        for (const nf of sjrpNfs) {
+          const assign = state.assignments[nf.id] || {};
+          if (mapFilterCarId !== 'all' && assign.carId !== mapFilterCarId) continue;
+
+          const carIndex = state.cars.findIndex(c => c.id === assign.carId);
+          const car = carIndex >= 0 ? state.cars[carIndex] : null;
+          const col = carIndex >= 0 ? CAR_COLORS[carIndex % CAR_COLORS.length] : { bg: '#64748b', text: '#ffffff' };
+          const labelNum = carIndex >= 0 ? String(carIndex + 1) : '?';
+
+          const coords = await geocodeSJRPAddress(nf.address);
+          if (coords.approx) approxCount++;
+
+          const isHigh = (Number(nf.value) || 0) >= state.threshold;
+          const ringStyle = isHigh && car && getTrackedMode(car) === 'no' ? 'border: 3px solid #e11d48;' : 'border: 2px solid #ffffff;';
+
+          const icon = L.divIcon({
+            className: 'custom-car-pin',
+            html: `<div style="background:${col.bg}; color:${col.text}; ${ringStyle} width:28px; height:28px; border-radius:9999px; display:flex; align-items:center; justify-content:center; font-weight:700; font-size:12px; box-shadow:0 2px 6px rgba(0,0,0,0.35);">${labelNum}</div>`,
+            iconSize: [28, 28],
+            iconAnchor: [14, 14]
+          });
+
+          const marker = L.marker([coords.lat, coords.lng], { icon });
+          marker.bindPopup(`
+            <div style="font-family: Inter, sans-serif; font-size: 12px; min-width: 190px;">
+              <div style="font-weight: 700; color: ${col.bg}; margin-bottom: 4px;">
+                ${car ? car.name : 'Sem Carro'} ${car ? (getTrackedMode(car) === 'yes' ? '(Rastreado)' : getTrackedMode(car) === 'no' ? '(Sem Rastreio)' : '(A definir)') : ''}
+              </div>
+              <div><strong>NF #${nf.nf}</strong> — ${nf.client}</div>
+              <div style="color: #475569; margin-top: 2px;">${nf.address}</div>
+              <div style="margin-top: 4px; font-weight: 600;">${nf.boxes} cx &bull; ${formatBRL(nf.value)}</div>
+              <div style="font-size: 11px; color: #64748b; margin-top: 2px;">${assign.reason || ''}${coords.approx ? ' (posição aproximada por região)' : ''}</div>
+            </div>
+          `);
+          marker.addTo(sjrpMarkerLayer);
+          bounds.push([coords.lat, coords.lng]);
+        }
+
+        if (bounds.length > 0) {
+          sjrpMap.fitBounds(bounds, { padding: [35, 35], maxZoom: 15 });
+        }
+        statusEl.innerHTML = `<span>${bounds.length} entrega(s) de São José do Rio Preto plotadas no mapa${approxCount > 0 ? ` (${approxCount} por região aproximada)` : ''}.</span>`;
+      }
+
+      function renderAll() {
+        document.getElementById('tracking-threshold').value = state.threshold;
+        computeAllAssignments();
+        renderTodayCars();
+        renderKPIs();
+        renderRoutes();
+        renderSJRPMap();
+        if (window.lucide) window.lucide.createIcons();
+      }
+
+      function renderTodayCars() {
+        const grid = document.getElementById('today-cars-grid');
+        grid.innerHTML = '';
+
+        // Highlight active preset button
+        document.querySelectorAll('.preset-car-btn').forEach(btn => {
+          const n = parseInt(btn.dataset.presetCars, 10);
+          if (n === state.cars.length) {
+            btn.className = 'preset-car-btn text-xs font-bold px-2.5 py-1 rounded-lg border border-teal-600 bg-teal-600 text-white cursor-pointer';
+          } else {
+            btn.className = 'preset-car-btn text-xs font-semibold px-2.5 py-1 rounded-lg border border-slate-300 bg-slate-50 hover:bg-teal-50 hover:border-teal-400 cursor-pointer';
+          }
+        });
+
+        state.cars.forEach((car, idx) => {
+          const card = document.createElement('div');
+          card.className = 'border border-slate-200 rounded-xl p-3 bg-slate-50/70 space-y-2';
+          card.innerHTML = `
+            <div class="flex items-center justify-between gap-2">
+              <input type="text" data-car-field="name" data-car-id="${car.id}" value="${car.name.replace(/"/g, '&quot;')}"
+                class="flex-1 text-xs font-bold bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 focus:outline-none focus:border-teal-500" />
+              <select data-car-field="tracked" data-car-id="${car.id}"
+                class="text-xs font-semibold px-2 py-1 rounded-lg border cursor-pointer focus:outline-none ${getTrackedMode(car) === 'yes' ? 'bg-emerald-50 border-emerald-300 text-emerald-800' : getTrackedMode(car) === 'no' ? 'bg-amber-50 border-amber-300 text-amber-800' : 'bg-sky-50 border-sky-300 text-sky-800'}">
+                <option value="unknown" ${getTrackedMode(car) === 'unknown' ? 'selected' : ''}>Ainda não sei (a definir)</option>
+                <option value="yes" ${getTrackedMode(car) === 'yes' ? 'selected' : ''}>Rastreado</option>
+                <option value="no" ${getTrackedMode(car) === 'no' ? 'selected' : ''}>Sem Rastreio</option>
+              </select>
+              <button type="button" data-action="delete-car" data-car-id="${car.id}" title="Remover carro"
+                class="p-1 text-slate-400 hover:text-rose-600 rounded cursor-pointer">
+                <i data-lucide="x" class="w-4 h-4"></i>
+              </button>
+            </div>
+            <div class="flex items-center gap-2">
+              <label class="text-[11px] font-medium text-slate-500 whitespace-nowrap">Veículo:</label>
+              <select data-car-field="vehicleType" data-car-id="${car.id}"
+                class="flex-1 text-xs font-semibold px-2 py-1 rounded-lg border cursor-pointer focus:outline-none ${getVehicleType(car) === 'van' ? 'bg-indigo-50 border-indigo-300 text-indigo-800' : 'bg-white border-slate-300 text-slate-700'}">
+                <option value="car" ${getVehicleType(car) === 'car' ? 'selected' : ''}>Carro (entregas leves)</option>
+                <option value="van" ${getVehicleType(car) === 'van' ? 'selected' : ''}>Van / Caminhão (cargas volumosas)</option>
+              </select>
+            </div>
+            <div>
+              <label class="block text-[11px] font-medium text-slate-500 mb-1">Cidades de hoje saindo de Araraquara (na sequência):</label>
+              <input type="text" data-car-field="cities" data-car-id="${car.id}" value="${car.cities.join(', ').replace(/"/g, '&quot;')}"
+                placeholder="Ex: Catanduva, São José do Rio Preto, Mirassol, Votuporanga"
+                class="w-full text-xs bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 focus:outline-none focus:border-teal-500" />
+            </div>
+          `;
+          grid.appendChild(card);
+        });
+      }
+
+      function renderKPIs() {
+        let totalBoxes = 0;
+        let totalValue = 0;
+        let unassignedCount = 0;
+        let alertCount = 0;
+        const carTotals = {};
+
+        state.nfs.forEach(nf => {
+          totalBoxes += Number(nf.boxes) || 0;
+          totalValue += Number(nf.value) || 0;
+          const assign = state.assignments[nf.id] || { carId: 'unassigned' };
+          if (assign.carId === 'unassigned') unassignedCount++;
+          else carTotals[assign.carId] = (carTotals[assign.carId] || 0) + (Number(nf.value) || 0);
+        });
+
+        state.cars.forEach(car => {
+          if (getTrackedMode(car) === 'no' && state.threshold > 0 && (carTotals[car.id] || 0) >= state.threshold) {
+            alertCount++;
+          }
+        });
+
+        document.getElementById('kpi-nfs').textContent = state.nfs.length;
+        document.getElementById('kpi-unassigned').textContent = `${unassignedCount} sem rota`;
+        document.getElementById('kpi-boxes').textContent = totalBoxes;
+        document.getElementById('kpi-value').textContent = formatBRL(totalValue);
+
+        const alertEl = document.getElementById('kpi-alerts');
+        const alertCard = document.getElementById('kpi-alert-card');
+        const alertDesc = document.getElementById('kpi-alerts-desc');
+        alertEl.textContent = alertCount;
+        if (alertCount > 0) {
+          alertEl.className = 'text-xl font-bold text-rose-600';
+          alertCard.className = 'bg-rose-50 border border-rose-200 rounded-xl p-3.5 shadow-xs';
+          alertDesc.textContent = 'Carro sem rastreio atingiu o teto';
+          alertDesc.className = 'text-xs text-rose-700 mt-0.5 font-medium';
+        } else {
+          alertEl.className = 'text-xl font-bold text-emerald-700';
+          alertCard.className = 'bg-white border border-slate-200 rounded-xl p-3.5 shadow-xs';
+          alertDesc.textContent = 'Tudo dentro do limite';
+          alertDesc.className = 'text-xs text-slate-500 mt-0.5';
+        }
+      }
+
+      function renderRoutes() {
+        const container = document.getElementById('routes-container');
+        container.innerHTML = '';
+
+        const q = normalizeText(state.searchQuery);
+        const groups = {};
+        state.cars.forEach(c => { groups[c.id] = { car: c, items: [] }; });
+        groups['unassigned'] = {
+          car: { id: 'unassigned', name: 'Sem Rota Definida', tracked: false, cities: [] },
+          items: []
+        };
+
+        state.nfs.forEach(nf => {
+          const assign = state.assignments[nf.id] || { carId: 'unassigned', reason: 'Pendente' };
+          const targetId = groups[assign.carId] ? assign.carId : 'unassigned';
+          if (q) {
+            const hay = normalizeText(`${nf.nf} ${nf.client} ${nf.address} ${nf.city}`);
+            if (!hay.includes(q)) return;
+          }
+          groups[targetId].items.push({ nf, reason: assign.reason });
+        });
+
+        Object.values(groups).forEach(group => {
+          const isUnassigned = group.car.id === 'unassigned';
+          if (isUnassigned && group.items.length === 0) return;
+
+          const totalBoxes = group.items.reduce((acc, i) => acc + (Number(i.nf.boxes) || 0), 0);
+          const totalValue = group.items.reduce((acc, i) => acc + (Number(i.nf.value) || 0), 0);
+          const mode = getTrackedMode(group.car);
+          const carTotalOverLimit = !isUnassigned && mode === 'no' && state.threshold > 0 && totalValue >= state.threshold;
+          const unknownNeedsTracked = !isUnassigned && mode === 'unknown' && state.threshold > 0 && totalValue >= state.threshold;
+
+          if (state.alertsOnly && !carTotalOverLimit) return;
+
+          const card = document.createElement('div');
+          card.className = `bg-white border ${carTotalOverLimit ? 'border-rose-400 ring-2 ring-rose-200' : 'border-slate-200'} rounded-xl overflow-hidden shadow-xs`;
+
+          const trackedBadge = isUnassigned
+            ? '<span class="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800">Pendente</span>'
+            : mode === 'yes'
+            ? '<span class="inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800"><i data-lucide="radar" class="w-3 h-3"></i> Rastreado</span>'
+            : mode === 'no'
+            ? '<span class="inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800">Sem Rastreio</span>'
+            : '<span class="inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded-full bg-sky-100 text-sky-800">Rastreio a Definir</span>';
+
+          let headerHTML = `
+            <div class="px-4 py-3 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
+              <div class="space-y-1">
+                <div class="flex flex-wrap items-center gap-2">
+                  <h3 class="text-sm font-bold text-slate-900">${group.car.name}</h3>
+                  ${trackedBadge}
+                  ${carTotalOverLimit ? '<span class="inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-full bg-rose-600 text-white"><i data-lucide="alert-triangle" class="w-3 h-3"></i> Acima do Limite sem Rastreio</span>' : ''}
+                </div>
+                ${!isUnassigned ? `<p class="text-[11px] text-slate-600"><strong>Rota:</strong> <span class="text-teal-700 font-semibold">Araraquara</span>${group.car.cities.length ? ' &rarr; ' + group.car.cities.join(' &rarr; ') : ''}</p>` : ''}
+              </div>
+              <div class="flex items-center gap-4 text-right">
+                <div>
+                  <div class="text-[11px] text-slate-500">Notas / Caixas</div>
+                  <div class="text-sm font-bold text-slate-900">${group.items.length} NFs &bull; ${totalBoxes} cx</div>
+                </div>
+                <div>
+                  <div class="text-[11px] text-slate-500">Valor da Rota</div>
+                  <div class="text-sm font-bold text-teal-700">${formatBRL(totalValue)}</div>
+                </div>
+              </div>
+            </div>
+          `;
+
+          if (!isUnassigned && mode === 'unknown' && state.threshold > 0 && group.items.length > 0) {
+            if (unknownNeedsTracked) {
+              headerHTML += `
+                <div class="px-4 py-2 bg-sky-50 border-b border-sky-200 text-xs text-sky-900 flex items-center gap-2">
+                  <i data-lucide="info" class="w-4 h-4 text-sky-600 shrink-0"></i>
+                  <span><strong>Rastreio a definir:</strong> esta rota somou <strong>${formatBRL(totalValue)}</strong> (&gt;= ${formatBRL(state.threshold)}). Quando escolher o veículo, <strong>use um carro rastreado</strong>.</span>
+                </div>
+              `;
+            } else {
+              headerHTML += `
+                <div class="px-4 py-2 bg-slate-50 border-b border-slate-200 text-[11px] text-slate-600 flex items-center gap-2">
+                  <i data-lucide="check-circle-2" class="w-3.5 h-3.5 text-teal-600 shrink-0"></i>
+                  <span><strong>Rastreio a definir:</strong> esta rota somou ${formatBRL(totalValue)} (abaixo de ${formatBRL(state.threshold)}) &mdash; pode ir com carro sem rastreio ou rastreado.</span>
+                </div>
+              `;
+            }
+          }
+
+          if (!isUnassigned && mode === 'no' && state.threshold > 0) {
+            const pct = Math.min(100, Math.round((totalValue / state.threshold) * 100));
+            const remaining = state.threshold - totalValue;
+            if (carTotalOverLimit) {
+              headerHTML += `
+                <div class="px-4 py-2.5 bg-rose-600 text-white text-xs flex flex-wrap items-center justify-between gap-2">
+                  <div class="flex items-center gap-2 font-semibold">
+                    <i data-lucide="shield-alert" class="w-4 h-4 shrink-0"></i>
+                    <span>BLOQUEIO DE RISCO: Este carro sem rastreio somou ${formatBRL(totalValue)} (limite: ${formatBRL(state.threshold)}).</span>
+                  </div>
+                  <button type="button" data-action="auto-balance-car" data-car-id="${group.car.id}"
+                    class="bg-white text-rose-700 hover:bg-rose-50 font-bold px-3 py-1 rounded-lg text-xs transition cursor-pointer shrink-0">
+                    Mover Excesso p/ Carro Rastreado
+                  </button>
+                </div>
+              `;
+            } else {
+              headerHTML += `
+                <div class="px-4 py-2 bg-amber-50/70 border-b border-amber-100 text-[11px] text-slate-700 flex flex-wrap items-center justify-between gap-3">
+                  <span><strong>Teto sem rastreio:</strong> ${formatBRL(totalValue)} de ${formatBRL(state.threshold)} (${pct}% usado &bull; restam ${formatBRL(remaining)})</span>
+                  <div class="w-40 h-2 bg-slate-200 rounded-full overflow-hidden">
+                    <div class="h-full ${pct >= 85 ? 'bg-amber-500' : 'bg-teal-500'}" style="width: ${pct}%"></div>
+                  </div>
+                </div>
+              `;
+            }
+          }
+
+          if (group.items.length === 0) {
+            card.innerHTML = headerHTML + `<div class="p-4 text-xs text-slate-400 text-center">Nenhuma nota carregada neste carro ainda.</div>`;
+            container.appendChild(card);
+            return;
+          }
+
+          const rowsHTML = group.items.map(({ nf, reason }) => {
+            const isHighVal = (Number(nf.value) || 0) >= state.threshold;
+            const optionsHTML = [
+              `<option value="">Automático</option>`,
+              ...state.cars.map(c => `<option value="${c.id}" ${nf.manualCarId === c.id ? 'selected' : ''}>${c.name}${getTrackedMode(c) === 'yes' ? ' (Rastreado)' : getTrackedMode(c) === 'no' ? ' (Sem Rastreio)' : ' (A definir)'}</option>`)
+            ].join('');
+
+            return `
+              <tr class="border-b border-slate-100 hover:bg-slate-50/80">
+                <td class="px-3 py-2.5 text-xs font-semibold text-slate-900 whitespace-nowrap">#${nf.nf}</td>
+                <td class="px-3 py-2.5 text-xs text-slate-800 font-medium">${nf.client}</td>
+                <td class="px-3 py-2.5 text-xs text-slate-600">${nf.address}</td>
+                <td class="px-3 py-2.5 text-xs text-slate-700 font-medium">${nf.city}</td>
+                <td class="px-3 py-2.5 text-xs text-slate-700 text-center font-semibold">${nf.boxes}</td>
+                <td class="px-3 py-2.5 text-xs font-semibold whitespace-nowrap ${isHighVal ? 'text-rose-700' : 'text-slate-900'}">
+                  ${formatBRL(nf.value)}
+                </td>
+                <td class="px-3 py-2.5 text-[11px] text-slate-600">${reason}</td>
+                <td class="px-3 py-2.5 text-xs no-print">
+                  <div class="flex items-center gap-1">
+                    <select data-action="reassign-nf" data-nf-id="${nf.id}" class="text-[11px] bg-white border border-slate-300 rounded px-1.5 py-1 max-w-[155px]">
+                      ${optionsHTML}
+                    </select>
+                    <button type="button" title="Remover nota" data-action="delete-nf" data-nf-id="${nf.id}"
+                      class="p-1 text-slate-400 hover:text-rose-600 rounded cursor-pointer">
+                      <i data-lucide="x" class="w-3.5 h-3.5"></i>
+                    </button>
+                  </div>
+                </td>
+              </tr>
+            `;
+          }).join('');
+
+          card.innerHTML = headerHTML + `
+            <div class="overflow-x-auto">
+              <table class="w-full text-left border-collapse">
+                <thead>
+                  <tr class="bg-slate-50/70 border-b border-slate-200 text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
+                    <th class="px-3 py-2">NF</th>
+                    <th class="px-3 py-2">Cliente</th>
+                    <th class="px-3 py-2">Endereço</th>
+                    <th class="px-3 py-2">Cidade</th>
+                    <th class="px-3 py-2 text-center">Caixas</th>
+                    <th class="px-3 py-2">Valor</th>
+                    <th class="px-3 py-2">Motivo da Escolha</th>
+                    <th class="px-3 py-2 no-print">Trocar</th>
+                  </tr>
+                </thead>
+                <tbody>${rowsHTML}</tbody>
+              </table>
+            </div>
+          `;
+          container.appendChild(card);
+        });
+      }
+
+      function updateSimulator() {
+        const addr = document.getElementById('sim-address').value.trim();
+        const city = document.getElementById('sim-city').value.trim();
+        const resEl = document.getElementById('sim-result');
+        if (!addr && !city) {
+          resEl.textContent = 'Digite um endereço ou cidade para testar...';
+          resEl.className = 'sm:col-span-12 text-xs font-medium bg-slate-100 text-slate-700 rounded-lg px-3 py-2.5';
+          return;
+        }
+        // Temporarily test against current cars
+        const testNF = { id: '__sim__', nf: 'TESTE', client: 'Simulação', address: addr, city: city, boxes: 1, value: 0, manualCarId: null };
+        const activeCars = state.cars.filter(c => c.cities.length > 0);
+        const poolCars = activeCars.length > 0 ? activeCars : state.cars;
+        const cityMatches = poolCars.filter(car => carHasCity(car, city));
+        if (cityMatches.length === 1) {
+          resEl.textContent = `Vai para: ${cityMatches[0].name} (Cidade exclusiva da rota de hoje)`;
+          resEl.className = 'sm:col-span-12 text-xs font-semibold bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-lg px-3 py-2.5';
+          return;
+        }
+        const candidates = cityMatches.length > 1 ? cityMatches : state.cars;
+        const zone = detectSJRPZone(addr);
+        if (zone) {
+          let best = candidates[0];
+          let bestAffinity = -1;
+          candidates.forEach(car => {
+            const aff = getCarCorridors(car)[zone.corridor] || 0;
+            if (aff > bestAffinity) { bestAffinity = aff; best = car; }
+          });
+          resEl.textContent = `Sugestão automática: ${best.name} — ${zone.reason} (combinado com as cidades de hoje)`;
+          resEl.className = 'sm:col-span-12 text-xs font-semibold bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-lg px-3 py-2.5';
+        } else {
+          resEl.textContent = 'Endereço sem CEP/eixo identificado ainda — clique em "Buscar CEP (ViaCEP)" ou cole na lista para balanceamento automático.';
+          resEl.className = 'sm:col-span-12 text-xs font-semibold bg-amber-50 border border-amber-200 text-amber-800 rounded-lg px-3 py-2.5';
+        }
+      }
+
+      // Tabs (4 views)
+      const TAB_VIEWS = ['rotas', 'importar', 'mapa', 'testador'];
+      function switchTab(view) {
+        TAB_VIEWS.forEach(v => {
+          const sec = document.getElementById('view-' + v);
+          if (sec) sec.classList.toggle('hidden', v !== view);
+        });
+        document.querySelectorAll('.nav-tab').forEach(b => {
+          b.classList.toggle('nav-tab-active', b.dataset.view === view);
+        });
+        if (view === 'mapa') {
+          if (sjrpMap) sjrpMap.invalidateSize();
+          renderSJRPMap();
+          setTimeout(() => { if (sjrpMap) sjrpMap.invalidateSize(); }, 150);
+        }
+      }
+      document.querySelectorAll('.nav-tab').forEach(btn => {
+        btn.addEventListener('click', () => switchTab(btn.dataset.view));
+      });
+
+      document.getElementById('btn-center-sjrp').addEventListener('click', () => {
+        fitSJRP();
+      });
+
+      document.getElementById('map-legend').addEventListener('click', (e) => {
+        const btn = e.target.closest('button[data-map-filter]');
+        if (!btn) return;
+        mapFilterCarId = btn.dataset.mapFilter;
+        renderSJRPMap();
+      });
+
+      // Fleet preset buttons (1, 2, 3, 4 cars)
+      document.querySelectorAll('.preset-car-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const count = parseInt(btn.dataset.presetCars, 10);
+          while (state.cars.length < count) state.cars.push(createDefaultCar(state.cars.length));
+          if (state.cars.length > count) state.cars = state.cars.slice(0, count);
+          state.nfs.forEach(n => { n.manualCarId = null; });
+          saveState();
+          renderAll();
+          showToast(`Frota ajustada para ${count} carro(s) hoje!`);
+        });
+      });
+
+      document.getElementById('btn-add-car').addEventListener('click', () => {
+        state.cars.push(createDefaultCar(state.cars.length));
+        saveState();
+        renderAll();
+        showToast(`Carro ${state.cars.length} adicionado!`);
+      });
+
+      // Delegated events on today-cars-grid
+      document.getElementById('today-cars-grid').addEventListener('input', (e) => {
+        const el = e.target;
+        const car = state.cars.find(c => c.id === el.dataset.carId);
+        if (!car) return;
+        if (el.dataset.carField === 'name') car.name = el.value;
+        else if (el.dataset.carField === 'cities') car.cities = el.value.split(',').map(s => s.trim()).filter(Boolean);
+        saveState();
+        computeAllAssignments();
+        renderKPIs();
+        renderRoutes();
+        renderSJRPMap();
+        updateSimulator();
+      });
+
+      document.getElementById('today-cars-grid').addEventListener('change', (e) => {
+        const el = e.target;
+        const car = state.cars.find(c => c.id === el.dataset.carId);
+        if (!car) return;
+        if (el.dataset.carField === 'tracked') {
+          car.tracked = el.value;
+          saveState();
+          renderAll();
+        } else if (el.dataset.carField === 'vehicleType') {
+          car.vehicleType = el.value;
+          saveState();
+          renderAll();
+        }
+      });
+
+      document.getElementById('today-cars-grid').addEventListener('click', (e) => {
+        const btn = e.target.closest('button[data-action="delete-car"]');
+        if (!btn) return;
+        if (state.cars.length <= 1) {
+          showToast('Mantenha pelo menos 1 carro hoje.', 'warn');
+          return;
+        }
+        state.cars = state.cars.filter(c => c.id !== btn.dataset.carId);
+        state.nfs.forEach(n => { if (n.manualCarId === btn.dataset.carId) n.manualCarId = null; });
+        saveState();
+        renderAll();
+      });
+
+      document.getElementById('tracking-threshold').addEventListener('input', (e) => {
+        state.threshold = Math.max(0, Number(e.target.value) || 0);
+        saveState();
+        renderAll();
+      });
+
+      document.getElementById('btn-load-sample').addEventListener('click', () => {
+        state.nfs = JSON.parse(JSON.stringify(SAMPLE_NFS));
+        saveState();
+        renderAll();
+        showToast('Notas de exemplo carregadas e separadas!');
+      });
+
+      document.getElementById('btn-clear-nfs').addEventListener('click', () => {
+        state.nfs = [];
+        saveState();
+        renderAll();
+        showToast('Notas zeradas.', 'warn');
+      });
+
+      document.getElementById('btn-process-bulk').addEventListener('click', () => {
+        const raw = document.getElementById('bulk-input').value;
+        let toAdd = [];
+
+        if (ocrDrafts.length > 0) {
+          const validOcr = ocrDrafts
+            .filter(d => d.nf.trim() || d.client.trim())
+            .map((d, idx) => ({
+              id: 'nf_' + Date.now() + '_ocr_' + idx,
+              nf: d.nf.trim() || ('OCR-' + (idx + 1)),
+              client: d.client.trim() || 'Cliente DANFE',
+              address: d.address.trim() || 'Endereço a confirmar',
+              city: d.city.trim() || 'São José do Rio Preto',
+              boxes: Math.max(1, Number(d.boxes) || 1),
+              value: Number(d.value) || 0,
+              manualCarId: null
+            }));
+          toAdd = toAdd.concat(validOcr);
+        }
+
+        if (raw.trim()) {
+          const parsed = parseBulkText(raw);
+          if (parsed.length === 0 && toAdd.length === 0) {
+            showToast('Não foi possível ler as linhas. Use TAB, ponto e vírgula ou vírgula.', 'error');
+            return;
+          }
+          toAdd = toAdd.concat(parsed);
+        }
+
+        if (toAdd.length === 0) {
+          showToast('Suba uma foto ou cole pelo menos uma nota antes de separar.', 'warn');
+          return;
+        }
+
+        const { added, skipped } = addUniqueNFs(toAdd);
+        document.getElementById('bulk-input').value = '';
+        ocrDrafts = [];
+        renderOCRReviewPanel();
+        saveState();
+        renderAll();
+        if (added > 0 && skipped > 0) {
+          showToast(`${added} nota(s) separada(s) (${skipped} duplicada(s) ignorada(s)).`);
+        } else if (added > 0) {
+          showToast(`${added} nota(s) separada(s) automaticamente!`);
+        } else {
+          showToast(`Todas as ${skipped} nota(s) já estavam na lista (duplicadas ignoradas).`, 'warn');
+        }
+      });
+
+      document.getElementById('csv-file-input').addEventListener('change', (e) => {
+        const files = Array.from(e.target.files || []);
+        if (files.length === 0) return;
+        let pending = files.length;
+        let collected = [];
+
+        files.forEach(file => {
+          const reader = new FileReader();
+          reader.onload = (ev) => {
+            const content = ev.target.result || '';
+            if (file.name.toLowerCase().endsWith('.xml') || content.trim().startsWith('<')) {
+              const xmlNf = parseNFeXML(content);
+              if (xmlNf) collected.push(xmlNf);
+            } else {
+              const parsed = parseBulkText(content);
+              if (parsed.length > 0) collected = collected.concat(parsed);
+            }
+            pending--;
+            if (pending === 0) {
+              const { added, skipped } = addUniqueNFs(collected);
+              saveState();
+              renderAll();
+              if (added > 0 && skipped > 0) {
+                showToast(`${added} nota(s) importada(s) (${skipped} duplicada(s) ignorada(s)).`);
+              } else if (added > 0) {
+                showToast(`${added} nota(s) importada(s) e separada(s)!`);
+              } else if (skipped > 0) {
+                showToast(`Todas as ${skipped} nota(s) já estavam na lista (duplicadas ignoradas).`, 'warn');
+              } else {
+                showToast('Nenhuma nota válida encontrada nos arquivos.', 'error');
+              }
+              e.target.value = '';
+            }
+          };
+          reader.readAsText(file, 'UTF-8');
+        });
+      });
+
+      document.getElementById('quick-add-form').addEventListener('submit', (e) => {
+        e.preventDefault();
+        const nf = document.getElementById('q-nf').value.trim();
+        const client = document.getElementById('q-client').value.trim();
+        const address = document.getElementById('q-address').value.trim();
+        const city = document.getElementById('q-city').value.trim();
+        const boxes = Math.max(1, parseInt(document.getElementById('q-boxes').value, 10) || 1);
+        const value = parseNumberBR(document.getElementById('q-value').value);
+
+        const { added } = addUniqueNFs([{
+          id: 'nf_' + Date.now(),
+          nf, client, address, city, boxes, value, manualCarId: null
+        }]);
+        if (added === 0) {
+          showToast(`NF #${nf} já está na lista (duplicada ignorada).`, 'warn');
+          return;
+        }
+        e.target.reset();
+        document.getElementById('q-boxes').value = '1';
+        saveState();
+        renderAll();
+        showToast(`NF #${nf} roteirizada automaticamente!`);
+      });
+
+      document.getElementById('btn-auto-route-all').addEventListener('click', () => {
+        state.nfs.forEach(n => { n.manualCarId = null; });
+        saveState();
+        renderAll();
+        showToast('Todas as notas foram recalculadas automaticamente!');
+      });
+
+      document.getElementById('search-nfs').addEventListener('input', (e) => {
+        state.searchQuery = e.target.value;
+        renderRoutes();
+        if (window.lucide) window.lucide.createIcons();
+      });
+
+      document.getElementById('filter-alerts-only').addEventListener('change', (e) => {
+        state.alertsOnly = e.target.checked;
+        renderRoutes();
+        if (window.lucide) window.lucide.createIcons();
+      });
+
+      document.getElementById('routes-container').addEventListener('change', (e) => {
+        const target = e.target;
+        if (target.dataset.action === 'reassign-nf') {
+          const nfItem = state.nfs.find(n => n.id === target.dataset.nfId);
+          if (nfItem) {
+            nfItem.manualCarId = target.value || null;
+            saveState();
+            renderAll();
+          }
+        }
+      });
+
+      document.getElementById('routes-container').addEventListener('click', (e) => {
+        const btn = e.target.closest('button');
+        if (!btn) return;
+        const action = btn.dataset.action;
+
+        if (action === 'auto-balance-car') {
+          const sourceCarId = btn.dataset.carId;
+          const trackedCar = state.cars.find(c => getTrackedMode(c) === 'yes');
+          if (!trackedCar) {
+            showToast('Marque pelo menos 1 carro como Rastreado hoje.', 'error');
+            return;
+          }
+          const carNfs = state.nfs.filter(n => (state.assignments[n.id] || {}).carId === sourceCarId);
+          carNfs.sort((a, b) => (Number(b.value) || 0) - (Number(a.value) || 0));
+          let currentSum = carNfs.reduce((acc, n) => acc + (Number(n.value) || 0), 0);
+          let moved = 0;
+          for (const n of carNfs) {
+            if (currentSum < state.threshold) break;
+            n.manualCarId = trackedCar.id;
+            currentSum -= (Number(n.value) || 0);
+            moved++;
+          }
+          saveState();
+          renderAll();
+          showToast(`${moved} nota(s) movida(s) para ${trackedCar.name}!`);
+          return;
+        }
+
+        if (action === 'delete-nf') {
+          const nfId = btn.dataset.nfId;
+          state.nfs = state.nfs.filter(n => n.id !== nfId);
+          saveState();
+          renderAll();
+          showToast('Nota removida.');
+        }
+      });
+
+      document.getElementById('sim-address').addEventListener('input', updateSimulator);
+      document.getElementById('sim-city').addEventListener('input', updateSimulator);
+
+      document.getElementById('btn-sim-viacep').addEventListener('click', async () => {
+        const addrInput = document.getElementById('sim-address');
+        const cityInput = document.getElementById('sim-city');
+        const street = addrInput.value.split(',')[0].split('-')[0].trim();
+        const city = (cityInput.value || 'São José do Rio Preto').trim();
+        if (street.length < 3) {
+          showToast('Digite pelo menos o nome da rua para buscar o CEP.', 'warn');
+          return;
+        }
+        try {
+          const resp = await fetch(`https://viacep.com.br/ws/SP/${encodeURIComponent(city)}/${encodeURIComponent(street)}/json/`);
+          const data = await resp.json();
+          if (Array.isArray(data) && data.length > 0 && data[0].cep) {
+            addrInput.value = `${street} - ${data[0].bairro || ''} - CEP ${data[0].cep}`;
+            updateSimulator();
+            showToast(`CEP ${data[0].cep} encontrado!`);
+          } else {
+            showToast('Rua não encontrada no ViaCEP.', 'warn');
+          }
+        } catch (err) {
+          showToast('Não foi possível consultar o ViaCEP agora.', 'error');
+        }
+      });
+
+      document.getElementById('btn-export-csv').addEventListener('click', () => {
+        const header = ['Carro/Rota', 'Rastreado', 'NF', 'Cliente', 'Endereco', 'Cidade', 'Caixas', 'Valor', 'Motivo'];
+        const rows = state.nfs.map(nf => {
+          const assign = state.assignments[nf.id] || {};
+          const car = state.cars.find(c => c.id === assign.carId);
+          return [
+            car ? car.name : 'Sem Rota',
+            car ? (getTrackedMode(car) === 'yes' ? 'Sim' : getTrackedMode(car) === 'no' ? 'Nao' : 'A definir') : 'Nao',
+            nf.nf, nf.client, nf.address, nf.city, nf.boxes, nf.value, assign.reason || ''
+          ].map(v => `"${String(v).replace(/"/g, '""')}"`).join(';');
+        });
+        const csvContent = '\uFEFF' + [header.join(';'), ...rows].join('\n');
+        const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `romaneio_${new Date().toISOString().slice(0, 10)}.csv`;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+        showToast('CSV exportado!');
+      });
+
+      document.getElementById('btn-print').addEventListener('click', () => window.print());
+
+      // --- OCR DE FOTO DANFE (Tesseract.js) & BIPADOR DE CÓDIGO DE BARRAS ---
+      const AI_KEY_STORAGE = 'roteirizador_gemini_key_v1';
+
+      function getSavedAIKey() {
+        try { return (localStorage.getItem(AI_KEY_STORAGE) || '').trim(); } catch (e) { return ''; }
+      }
+
+      function updateAIKeyUI() {
+        const key = getSavedAIKey();
+        const badge = document.getElementById('ai-key-status-badge');
+        const label = document.getElementById('ai-key-btn-label');
+        const input = document.getElementById('gemini-api-key-input');
+        if (input && !input.value && key) input.value = key;
+        if (key) {
+          badge.textContent = 'IA Ativada (precisão alta)';
+          badge.className = 'text-[11px] font-semibold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800';
+          label.textContent = 'IA Ativada';
+        } else {
+          badge.textContent = 'Modo básico (sem chave)';
+          badge.className = 'text-[11px] font-semibold px-2 py-0.5 rounded-full bg-slate-200 text-slate-700';
+          label.textContent = 'Leitura por IA (Opcional)';
+        }
+      }
+
+      function fileToRawBase64(file) {
+        return new Promise((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => {
+            const res = String(reader.result || '');
+            const idx = res.indexOf(',');
+            if (idx < 0) return reject(new Error('Falha ao ler arquivo'));
+            const mime = file.type || (file.name.toLowerCase().endsWith('.heic') ? 'image/heic' : 'image/jpeg');
+            resolve({ mimeType: mime, base64Data: res.slice(idx + 1) });
+          };
+          reader.onerror = () => reject(new Error('Erro ao ler imagem'));
+          reader.readAsDataURL(file);
+        });
+      }
+
+      function fileToImagePayload(file) {
+        return new Promise((resolve) => {
+          const url = URL.createObjectURL(file);
+          const img = new Image();
+          img.onload = () => {
+            URL.revokeObjectURL(url);
+            try {
+              const maxDim = 1600;
+              let w = img.width;
+              let h = img.height;
+              if (w > maxDim || h > maxDim) {
+                const scale = maxDim / Math.max(w, h);
+                w = Math.round(w * scale);
+                h = Math.round(h * scale);
+              }
+              const canvas = document.createElement('canvas');
+              canvas.width = w;
+              canvas.height = h;
+              const ctx = canvas.getContext('2d');
+              ctx.drawImage(img, 0, 0, w, h);
+              const dataUrl = canvas.toDataURL('image/jpeg', 0.88);
+              resolve({ mimeType: 'image/jpeg', base64Data: dataUrl.split(',')[1] });
+            } catch (e) {
+              fileToRawBase64(file).then(resolve).catch(() => resolve(null));
+            }
+          };
+          img.onerror = () => {
+            URL.revokeObjectURL(url);
+            fileToRawBase64(file).then(resolve).catch(() => resolve(null));
+          };
+          img.src = url;
+        });
+      }
+
+      let cachedGeminiModel = null;
+
+      async function discoverGeminiModels(apiKey) {
+        try {
+          const resp = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}`);
+          if (!resp.ok) return [];
+          const data = await resp.json();
+          const list = (data.models || []).filter(m =>
+            Array.isArray(m.supportedGenerationMethods) &&
+            m.supportedGenerationMethods.includes('generateContent') &&
+            /gemini/i.test(m.name || '') &&
+            !/tts|image|audio|embedding|aqa|robotics/i.test(m.name || '')
+          );
+          list.sort((a, b) => {
+            const af = /flash/i.test(a.name) ? 0 : 1;
+            const bf = /flash/i.test(b.name) ? 0 : 1;
+            return af - bf;
+          });
+          return list.map(m => m.name.replace(/^models\//, ''));
+        } catch (e) {
+          return [];
+        }
+      }
+
+      async function callGeminiAPI(apiKey, parts, useJsonMode) {
+        const candidates = [];
+        if (cachedGeminiModel) candidates.push(cachedGeminiModel);
+        for (const m of ['gemini-3.8-flash', 'gemini-3.5-flash', 'gemini-3.0-flash', 'gemini-2.5-flash']) {
+          if (!candidates.includes(m)) candidates.push(m);
+        }
+        let lastErr = 'Erro desconhecido';
+
+        const isRetriable = (status, msg) => {
+          return status === 404 || status === 429 || status === 500 || status === 502 || status === 503 || status === 504
+            || /not found|not supported|no longer available|deprecated|retired|high demand|overloaded|unavailable|quota|rate/i.test(msg);
+        };
+
+        const tryModel = async (model) => {
+          const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
+          const genCfg = { temperature: 0.1 };
+          if (useJsonMode) genCfg.responseMimeType = 'application/json';
+          const resp = await fetch(url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              contents: [{ parts }],
+              generationConfig: genCfg
+            })
+          });
+          if (resp.ok) {
+            cachedGeminiModel = model;
+            return { ok: true, data: await resp.json() };
+          }
+          let errMsg = `HTTP ${resp.status}`;
+          try {
+            const errJson = await resp.json();
+            if (errJson && errJson.error && errJson.error.message) {
+              errMsg = errJson.error.message;
+            }
+          } catch (e) {}
+          return { ok: false, status: resp.status, errMsg };
+        };
+
+        for (const model of candidates) {
+          const res = await tryModel(model);
+          if (res.ok) return res.data;
+          lastErr = res.errMsg;
+          if (!isRetriable(res.status, res.errMsg)) {
+            throw new Error(res.errMsg);
+          }
+        }
+
+        const discovered = await discoverGeminiModels(apiKey);
+        for (const model of discovered) {
+          if (candidates.includes(model)) continue;
+          const res = await tryModel(model);
+          if (res.ok) return res.data;
+          lastErr = res.errMsg;
+          if (!isRetriable(res.status, res.errMsg)) {
+            throw new Error(res.errMsg);
+          }
+        }
+        throw new Error(lastErr);
+      }
+
+      async function extractDanfeWithGemini(file, apiKey) {
+        const payload = await fileToImagePayload(file);
+        if (!payload || !payload.base64Data) {
+          throw new Error('Não foi possível ler a imagem no navegador');
+        }
+        const promptText = [
+          'Extraia os dados desta foto de DANFE (Nota Fiscal Eletrônica brasileira) e retorne APENAS um JSON válido com estas chaves:',
+          '{',
+          '  "nf": "número da NF-e com zeros à esquerda se houver, ex: 000773155",',
+          '  "client": "Nome / Razão Social do DESTINATÁRIO (não do emitente CM Hospitalar/Mafra)",',
+          '  "address": "Endereço completo de entrega/destinatário com número, bairro e CEP",',
+          '  "city": "Município/Cidade do destinatário (ex: São José do Rio Preto, Catanduva, Itápolis)",',
+          '  "boxes": 1,',
+          '  "value": 0.00',
+          '}',
+          'Em boxes coloque um número inteiro (QUANTIDADE em TRANSPORTADOR / VOLUMES TRANSPORTADOS). Em value coloque o VALOR TOTAL DA NOTA como número decimal (ponto).'
+        ].join('\n');
+
+        const json = await callGeminiAPI(apiKey, [
+          { text: promptText },
+          { inlineData: { mimeType: payload.mimeType, data: payload.base64Data } }
+        ], true);
+
+        let rawText = (((json.candidates || [])[0] || {}).content || {}).parts?.[0]?.text || '';
+        rawText = rawText.replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/i, '').trim();
+        let parsed = JSON.parse(rawText);
+        if (Array.isArray(parsed)) parsed = parsed[0] || {};
+        return {
+          nf: String(parsed.nf || '').trim(),
+          client: String(parsed.client || '').trim(),
+          address: String(parsed.address || '').trim(),
+          city: String(parsed.city || '').trim() || 'São José do Rio Preto',
+          boxes: Math.max(1, parseInt(parsed.boxes, 10) || 1),
+          value: Number(parsed.value) || parseNumberBR(String(parsed.value || '0')),
+          score: 4
+        };
+      }
+
+      document.getElementById('btn-toggle-ai-key').addEventListener('click', () => {
+        document.getElementById('ai-key-panel').classList.toggle('hidden');
+        updateAIKeyUI();
+      });
+
+      document.getElementById('btn-save-ai-key').addEventListener('click', () => {
+        const val = document.getElementById('gemini-api-key-input').value.trim();
+        if (!val) {
+          showToast('Cole uma chave válida antes de salvar.', 'warn');
+          return;
+        }
+        try { localStorage.setItem(AI_KEY_STORAGE, val); } catch (e) {}
+        updateAIKeyUI();
+        showToast('Chave de IA salva neste navegador!');
+      });
+
+      document.getElementById('btn-test-ai-key').addEventListener('click', async () => {
+        const key = document.getElementById('gemini-api-key-input').value.trim() || getSavedAIKey();
+        if (!key) {
+          showToast('Cole sua chave antes de testar.', 'warn');
+          return;
+        }
+        try { localStorage.setItem(AI_KEY_STORAGE, key); } catch (e) {}
+        updateAIKeyUI();
+        showToast('Testando conexão com a IA...');
+        try {
+          await callGeminiAPI(key, [{ text: 'Responda apenas OK.' }], false);
+          showToast('Conexão com a IA funcionando perfeitamente!');
+        } catch (err) {
+          showToast('Erro no teste da IA: ' + (err.message || err), 'error');
+        }
+      });
+
+      document.getElementById('btn-clear-ai-key').addEventListener('click', () => {
+        try { localStorage.removeItem(AI_KEY_STORAGE); } catch (e) {}
+        document.getElementById('gemini-api-key-input').value = '';
+        updateAIKeyUI();
+        showToast('Chave removida. Voltando para o modo básico.', 'warn');
+      });
+
+
+      let ocrDrafts = [];
+
+      function escapeHtmlSafe(str) {
+        return String(str || '')
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;')
+          .replace(/'/g, '&#39;');
+      }
+
+      function loadImageToCanvas(file, rotateDeg) {
+        return new Promise((resolve, reject) => {
+          const url = URL.createObjectURL(file);
+          const img = new Image();
+          img.onload = () => {
+            URL.revokeObjectURL(url);
+            const maxDim = 1900;
+            let w = img.width;
+            let h = img.height;
+            if (w > maxDim || h > maxDim) {
+              const scale = maxDim / Math.max(w, h);
+              w = Math.round(w * scale);
+              h = Math.round(h * scale);
+            }
+            const canvas = document.createElement('canvas');
+            const ctx = canvas.getContext('2d');
+            if (rotateDeg === 90 || rotateDeg === 270) {
+              canvas.width = h;
+              canvas.height = w;
+            } else {
+              canvas.width = w;
+              canvas.height = h;
+            }
+            ctx.save();
+            ctx.translate(canvas.width / 2, canvas.height / 2);
+            ctx.rotate((rotateDeg * Math.PI) / 180);
+            ctx.filter = 'grayscale(100%) contrast(135%)';
+            ctx.drawImage(img, -w / 2, -h / 2, w, h);
+            ctx.restore();
+            resolve(canvas);
+          };
+          img.onerror = (err) => {
+            URL.revokeObjectURL(url);
+            reject(err);
+          };
+          img.src = url;
+        });
+      }
+
+      function parseDanfeOCRText(rawText) {
+        const text = String(rawText || '').replace(/\r/g, '');
+        const lines = text.split('\n').map(l => l.trim()).filter(Boolean);
+
+        let nf = '';
+        const keyMatch = text.replace(/\s+/g, '').match(/\d{44}/);
+        if (keyMatch) {
+          nf = keyMatch[0].slice(25, 34);
+        } else {
+          const nfMatch = text.match(/(?:NF-?e|DANFE[\s\S]{0,120}?N[º°.\s:]*)0*(\d{5,9})/i)
+            || text.match(/\bN[º°.\s:]+0*(\d{6,9})\b/i);
+          if (nfMatch) nf = nfMatch[1].padStart(9, '0');
+        }
+
+        let value = 0;
+        const valMatch = text.match(/VALOR\s*TOTAL\s*DA\s*NOTA[\s\S]{0,80}?(\d{1,3}(?:\.\d{3})*,\d{2})/i)
+          || text.match(/VALOR\s*TOTAL\s*DOS\s*PRODUTOS[\s\S]{0,80}?(\d{1,3}(?:\.\d{3})*,\d{2})/i);
+        if (valMatch) {
+          value = parseNumberBR(valMatch[1]);
+        }
+
+        const destIdx = lines.findIndex(l => /DESTINAT[ÁA]RIO/i.test(l));
+        const slice = destIdx >= 0 ? lines.slice(destIdx, destIdx + 18) : lines;
+        const sliceText = slice.join('\n');
+
+        let client = '';
+        const nameIdx = slice.findIndex(l => /NOME\s*\/?\s*RAZ[ÃA]O\s*SOCIAL/i.test(l));
+        if (nameIdx >= 0) {
+          const sameLine = slice[nameIdx].replace(/.*NOME\s*\/?\s*RAZ[ÃA]O\s*SOCIAL[:\s]*/i, '').trim();
+          client = sameLine.length > 3 ? sameLine : (slice[nameIdx + 1] || '');
+          client = client.replace(/\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2}.*/, '').trim();
+        }
+
+        let address = '';
+        const endIdx = slice.findIndex(l => /ENDERE[ÇC]O/i.test(l));
+        if (endIdx >= 0) {
+          const sameLine = slice[endIdx].replace(/.*ENDERE[ÇC]O[:\s]*/i, '').trim();
+          address = sameLine.length > 4 ? sameLine : (slice[endIdx + 1] || '');
+        }
+        const cepMatch = sliceText.match(/(\d{5}-\d{3})/);
+        if (cepMatch && address && !address.includes(cepMatch[1])) {
+          address += ' - CEP ' + cepMatch[1];
+        }
+
+        let city = '';
+        const munIdx = slice.findIndex(l => /MUNIC[ÍI]PIO/i.test(l));
+        if (munIdx >= 0) {
+          const sameLine = slice[munIdx].replace(/.*MUNIC[ÍI]PIO[:\s]*/i, '').trim();
+          city = sameLine.length > 2 ? sameLine : (slice[munIdx + 1] || '');
+          city = city.replace(/\b(SP|MG|PR|RJ)\b.*/i, '').replace(/\d.*/, '').trim();
+        }
+        if (!city) {
+          if (/SAO\s*JOSE\s*DO\s*RIO\s*PRETO/i.test(sliceText)) city = 'São José do Rio Preto';
+          else if (/CATANDUVA/i.test(sliceText)) city = 'Catanduva';
+          else if (/ITAPOLIS/i.test(sliceText)) city = 'Itápolis';
+          else if (/NOVO\s*HORIZONTE/i.test(sliceText)) city = 'Novo Horizonte';
+          else if (/MIRASSOL/i.test(sliceText)) city = 'Mirassol';
+          else if (/OLIMPIA/i.test(sliceText)) city = 'Olímpia';
+          else if (/VOTUPORANGA/i.test(sliceText)) city = 'Votuporanga';
+        }
+
+        let boxes = 1;
+        const volMatch = text.match(/QUANTIDADE[\s\S]{0,60}?(\d{1,3})\s*(?:DIVERSOS|CAIXA|CX|VOL)/i)
+          || text.match(/(\d{1,3})\s*DIVERSOS/i);
+        if (volMatch) {
+          boxes = Math.max(1, parseInt(volMatch[1], 10) || 1);
+        }
+
+        const score = (nf ? 1 : 0) + (value > 0 ? 1 : 0) + (client ? 1 : 0) + (city ? 1 : 0);
+        return { nf, client, address, city, boxes, value, score };
+      }
+
+      function renderOCRReviewPanel() {
+        const panel = document.getElementById('ocr-review-panel');
+        const container = document.getElementById('ocr-rows-container');
+        if (ocrDrafts.length === 0) {
+          panel.classList.add('hidden');
+          container.innerHTML = '';
+          return;
+        }
+        panel.classList.remove('hidden');
+        container.innerHTML = ocrDrafts.map((d, idx) => `
+          <div class="bg-white border border-slate-200 rounded-lg p-2.5 grid grid-cols-1 md:grid-cols-12 gap-2 items-center text-xs" data-ocr-idx="${idx}">
+            <input type="text" data-ocr-field="nf" value="${escapeHtmlSafe(d.nf)}" placeholder="NF" class="md:col-span-2 border border-slate-300 rounded px-2 py-1 font-mono" />
+            <input type="text" data-ocr-field="client" value="${escapeHtmlSafe(d.client)}" placeholder="Cliente" class="md:col-span-3 border border-slate-300 rounded px-2 py-1" />
+            <input type="text" data-ocr-field="address" value="${escapeHtmlSafe(d.address)}" placeholder="Endereço / CEP" class="md:col-span-3 border border-slate-300 rounded px-2 py-1" />
+            <input type="text" data-ocr-field="city" value="${escapeHtmlSafe(d.city)}" placeholder="Cidade" class="md:col-span-2 border border-slate-300 rounded px-2 py-1" />
+            <div class="md:col-span-2 flex items-center gap-1">
+              <input type="number" min="1" data-ocr-field="boxes" value="${d.boxes}" title="Caixas" class="w-12 border border-slate-300 rounded px-1.5 py-1 text-center" />
+              <input type="text" data-ocr-field="value" value="${String(d.value).replace('.', ',')}" title="Valor R$" class="w-20 border border-slate-300 rounded px-1.5 py-1 text-right" />
+              <button type="button" data-ocr-remove="${idx}" class="text-rose-500 hover:text-rose-700 p-1 cursor-pointer" title="Remover">
+                <i data-lucide="x" class="w-3.5 h-3.5"></i>
+              </button>
+            </div>
+          </div>
+        `).join('');
+        if (window.lucide) window.lucide.createIcons();
+      }
+
+      document.getElementById('danfe-photo-input').addEventListener('change', async (e) => {
+        const files = Array.from(e.target.files || []);
+        if (files.length === 0) return;
+        const panel = document.getElementById('ocr-review-panel');
+        const titleEl = document.getElementById('ocr-status-title');
+        const subEl = document.getElementById('ocr-status-sub');
+        const progWrap = document.getElementById('ocr-progress-wrap');
+        const progBar = document.getElementById('ocr-progress-bar');
+
+        panel.classList.remove('hidden');
+        progWrap.classList.remove('hidden');
+
+        const aiKey = getSavedAIKey();
+        if (!aiKey && typeof Tesseract === 'undefined') {
+          showToast('Leitor OCR ainda carregando ou sem internet. Tente novamente em instantes.', 'error');
+          return;
+        }
+
+        for (let i = 0; i < files.length; i++) {
+          const file = files[i];
+          titleEl.textContent = `Lendo foto ${i + 1} de ${files.length}...`;
+          subEl.textContent = aiKey
+            ? `Arquivo: ${file.name} (lendo com IA de alta precisão)`
+            : `Arquivo: ${file.name} (processando texto da DANFE)`;
+          progBar.style.width = `${Math.round((i / files.length) * 100)}%`;
+
+          try {
+            let best = null;
+            if (aiKey) {
+              try {
+                best = await extractDanfeWithGemini(file, aiKey);
+              } catch (aiErr) {
+                showToast(`Falha na chave de IA (${aiErr.message}); usando OCR básico em ${file.name}.`, 'warn');
+              }
+            }
+            if (!best && typeof Tesseract !== 'undefined') {
+              for (const angle of [0, 90, 270]) {
+                const canvas = await loadImageToCanvas(file, angle);
+                const res = await Tesseract.recognize(canvas, 'por');
+                const parsed = parseDanfeOCRText(res.data.text);
+                if (!best || parsed.score > best.score) best = parsed;
+                if (best.score >= 3) break;
+              }
+            }
+            if (best) {
+              ocrDrafts.push({
+                id: 'nf_ocr_' + Date.now() + '_' + i,
+                nf: best.nf || '',
+                client: best.client || '',
+                address: best.address || '',
+                city: best.city || 'São José do Rio Preto',
+                boxes: best.boxes || 1,
+                value: best.value || 0
+              });
+              renderOCRReviewPanel();
+            }
+          } catch (err) {
+            showToast(`Erro ao ler ${file.name}.`, 'error');
+          }
+        }
+        progBar.style.width = '100%';
+        setTimeout(() => progWrap.classList.add('hidden'), 600);
+        titleEl.textContent = `Leitura concluída: ${ocrDrafts.length} nota(s) na prévia`;
+        subEl.textContent = 'Revise qualquer campo se precisar e clique em "Separar Tudo Automaticamente" logo abaixo.';
+        e.target.value = '';
+      });
+
+      document.getElementById('ocr-rows-container').addEventListener('input', (e) => {
+        const row = e.target.closest('[data-ocr-idx]');
+        if (!row) return;
+        const idx = Number(row.dataset.ocrIdx);
+        const field = e.target.dataset.ocrField;
+        if (!ocrDrafts[idx] || !field) return;
+        if (field === 'boxes') ocrDrafts[idx].boxes = Math.max(1, parseInt(e.target.value, 10) || 1);
+        else if (field === 'value') ocrDrafts[idx].value = parseNumberBR(e.target.value);
+        else ocrDrafts[idx][field] = e.target.value;
+      });
+
+      document.getElementById('ocr-rows-container').addEventListener('click', (e) => {
+        const btn = e.target.closest('[data-ocr-remove]');
+        if (!btn) return;
+        const idx = Number(btn.dataset.ocrRemove);
+        ocrDrafts.splice(idx, 1);
+        renderOCRReviewPanel();
+      });
+
+      document.getElementById('btn-ocr-clear').addEventListener('click', () => {
+        ocrDrafts = [];
+        renderOCRReviewPanel();
+      });
+
+
+
+      // ---------- TEMA (claro / escuro) ----------
+      function applyTheme(t) {
+        const dark = t === 'dark';
+        document.body.classList.toggle('dark', dark);
+        const b = document.getElementById('btn-theme-toggle');
+        if (b) b.innerHTML = '<i data-lucide="' + (dark ? 'sun' : 'moon') + '" class="w-4 h-4"></i>';
+        if (window.lucide) window.lucide.createIcons();
+        try { localStorage.setItem('sjrp-theme', t); } catch (e) {}
+      }
+      const _themeBtn = document.getElementById('btn-theme-toggle');
+      if (_themeBtn) _themeBtn.addEventListener('click', () => {
+        applyTheme(document.body.classList.contains('dark') ? 'light' : 'dark');
+      });
+      (function () {
+        let t = 'light';
+        try { t = localStorage.getItem('sjrp-theme') || 'light'; } catch (e) {}
+        applyTheme(t);
+      })();
+
+      loadState();
+      updateAIKeyUI();
+      renderAll();
+    })();
+  </script>
+</body>
+</html>
