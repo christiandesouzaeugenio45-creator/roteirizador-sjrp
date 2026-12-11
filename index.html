@@ -89,9 +89,12 @@
 
     body.dark .shadow-xs, body.dark .shadow-sm { box-shadow: 0 1px 3px rgba(0,0,0,.5) !important; }
 
+    /* Mapa em tons neutros (mesmo mapa, ruas e nomes mantidos); pinos e contorno continuam coloridos */
+    .leaflet-container { background: #eceeef; }
+    .leaflet-tile { filter: grayscale(.92) brightness(1.04) contrast(.92); }
     /* Dark map: tint the tiles, keep pins & outline crisp */
     body.dark .leaflet-container { background: #0b1220 !important; }
-    body.dark .leaflet-tile { filter: brightness(.65) invert(1) contrast(.95) hue-rotate(180deg) saturate(.75); }
+    body.dark .leaflet-tile { filter: invert(1) hue-rotate(180deg) grayscale(.9) brightness(.7) contrast(.9); }
     body.dark .leaflet-popup-content-wrapper,
     body.dark .leaflet-popup-tip { background: #111c30 !important; color: #e2e8f0 !important; }
   </style>
