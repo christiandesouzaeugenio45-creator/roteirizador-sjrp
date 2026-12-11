@@ -167,6 +167,9 @@
         <button data-view="testador" type="button" class="nav-tab">
           <i data-lucide="compass"></i><span>Testador Rápido</span>
         </button>
+        <button data-view="historico" type="button" class="nav-tab">
+          <i data-lucide="archive"></i><span>Histórico de Notas</span>
+        </button>
       </div>
     </div>
   </header>
@@ -475,6 +478,43 @@
           <div id="sim-result" class="sm:col-span-12 text-xs font-medium bg-slate-100 text-slate-700 rounded-lg px-3 py-2.5">
             Digite um endereço ou cidade para testar...
           </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB: HISTÓRICO DE NOTAS (tudo que já foi puxado fica guardado) -->
+    <section id="view-historico" class="hidden space-y-5">
+      <div class="bg-white border border-slate-200 rounded-xl p-4 shadow-xs space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 class="text-sm font-bold text-slate-900 flex items-center gap-2">
+              <i data-lucide="archive" class="w-4 h-4 text-teal-600"></i>
+              Histórico de Notas
+              <span id="hist-count" class="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-700">0</span>
+            </h2>
+            <p class="text-xs text-slate-500">Toda nota que você puxar fica guardada aqui com todos os dados, mesmo depois de "Zerar Notas". Clique numa nota para ver os detalhes.</p>
+          </div>
+          <div class="flex flex-wrap items-center gap-2 no-print">
+            <input id="hist-search" type="search" placeholder="Buscar NF, cliente, cidade, CNPJ, produto..."
+              class="w-64 text-xs bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 focus:outline-none focus:border-teal-500" />
+            <input id="hist-date" type="date" title="Filtrar pelo dia em que a nota foi puxada"
+              class="text-xs bg-white border border-slate-300 rounded-lg px-2 py-1.5 focus:outline-none focus:border-teal-500" />
+            <button id="btn-hist-export" type="button" class="inline-flex items-center gap-1 bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold px-3 py-1.5 rounded-lg cursor-pointer">
+              <i data-lucide="download" class="w-3.5 h-3.5"></i><span>Exportar Excel (CSV)</span>
+            </button>
+          </div>
+        </div>
+        <div class="overflow-x-auto">
+          <table class="w-full text-xs text-left">
+            <thead class="text-slate-500 border-b border-slate-200">
+              <tr>
+                <th class="py-1.5 pr-2">Puxada em</th><th class="pr-2">NF</th><th class="pr-2">Emissão</th><th class="pr-2">Cliente</th>
+                <th class="pr-2">Cidade</th><th class="pr-2 text-right">Caixas</th><th class="pr-2 text-right">Valor</th><th class="pr-2">Carro</th><th class="pr-2">Origem</th><th></th>
+              </tr>
+            </thead>
+            <tbody id="hist-body"></tbody>
+          </table>
+          <p id="hist-empty" class="hidden text-center text-xs text-slate-500 py-6">Nenhuma nota guardada ainda. Importe XMLs ou adicione notas na aba "Alimentar / Importar XML".</p>
         </div>
       </div>
     </section>
@@ -860,6 +900,7 @@
         const existingKeys = new Set(state.nfs.map(n => normalizeNFKey(n.nf)).filter(Boolean));
         const toAdd = [];
         let skipped = 0;
+        recordHistory(items);
         for (const item of items) {
           const key = normalizeNFKey(item.nf);
           if (key && existingKeys.has(key)) {
@@ -869,6 +910,7 @@
           if (key) existingKeys.add(key);
           toAdd.push(item);
         }
+        toAdd.forEach(item => { delete item.details; });
         if (toAdd.length > 0) {
           state.nfs = [...toAdd, ...state.nfs];
         }
@@ -949,7 +991,7 @@
         const vols = infNFe.getElementsByTagName('vol');
         let boxes = 0;
         for (let i = 0; i < vols.length; i++) boxes += parseInt(getXmlTagText(vols[i], 'qVol'), 10) || 0;
-        return buildNFFromFields({
+        const nfObj = buildNFFromFields({
           nf: getXmlTagText(ide, 'nNF'),
           client: getXmlTagText(dest, 'xNome'),
           lgr: getXmlTagText(enderDest, 'xLgr'),
@@ -960,6 +1002,68 @@
           value: getXmlTagText(total, 'vNF'),
           boxes
         });
+        if (nfObj) nfObj.details = extractNFeDetails(infNFe);
+        return nfObj;
+      }
+
+      // Todos os dados úteis da NF-e para guardar no histórico
+      function extractNFeDetails(infNFe) {
+        const g = (parent, tag) => getXmlTagText(parent, tag);
+        const first = (tag, parent) => (parent || infNFe).getElementsByTagName(tag)[0] || null;
+        const ide = first('ide'), emit = first('emit'), dest = first('dest');
+        const enderDest = dest ? first('enderDest', dest) : null;
+        const tot = first('ICMSTot'), transp = first('transp');
+        const transporta = transp ? first('transporta', transp) : null;
+        let pesoL = 0, pesoB = 0, esp = '';
+        const vols = infNFe.getElementsByTagName('vol');
+        for (let i = 0; i < vols.length; i++) {
+          pesoL += parseFloat(g(vols[i], 'pesoL')) || 0;
+          pesoB += parseFloat(g(vols[i], 'pesoB')) || 0;
+          esp = esp || g(vols[i], 'esp');
+        }
+        const produtos = [];
+        const dets = infNFe.getElementsByTagName('det');
+        for (let i = 0; i < dets.length; i++) {
+          const prod = first('prod', dets[i]);
+          if (!prod) continue;
+          produtos.push({
+            codigo: g(prod, 'cProd'), descricao: g(prod, 'xProd'), ean: g(prod, 'cEAN'),
+            qtd: parseFloat(g(prod, 'qCom')) || 0, un: g(prod, 'uCom'),
+            vUnit: parseFloat(g(prod, 'vUnCom')) || 0, vTotal: parseFloat(g(prod, 'vProd')) || 0,
+            lote: g(dets[i], 'nLote')
+          });
+        }
+        const idAttr = infNFe.getAttribute('Id') || '';
+        const dups = [];
+        const dupEls = infNFe.getElementsByTagName('dup');
+        for (let i = 0; i < dupEls.length; i++) dups.push({ numero: g(dupEls[i], 'nDup'), vencimento: g(dupEls[i], 'dVenc'), valor: parseFloat(g(dupEls[i], 'vDup')) || 0 });
+        return {
+          chave: /^\d{44}$/.test(idAttr.replace(/\D/g, '')) ? idAttr.replace(/\D/g, '') : '',
+          serie: g(ide, 'serie'),
+          emissao: (g(ide, 'dhEmi') || g(ide, 'dEmi')).slice(0, 10),
+          natureza: g(ide, 'natOp'),
+          emitente: { nome: g(emit, 'xNome'), fantasia: g(emit, 'xFant'), cnpj: g(emit, 'CNPJ') || g(emit, 'CPF') },
+          destinatario: {
+            nome: g(dest, 'xNome'), documento: g(dest, 'CNPJ') || g(dest, 'CPF'), ie: g(dest, 'IE'),
+            email: g(dest, 'email'), fone: g(enderDest, 'fone')
+          },
+          endereco: {
+            logradouro: g(enderDest, 'xLgr'), numero: g(enderDest, 'nro'), complemento: g(enderDest, 'xCpl'),
+            bairro: g(enderDest, 'xBairro'), cidade: g(enderDest, 'xMun'), uf: g(enderDest, 'UF'), cep: g(enderDest, 'CEP')
+          },
+          valores: {
+            produtos: parseFloat(g(tot, 'vProd')) || 0, frete: parseFloat(g(tot, 'vFrete')) || 0,
+            desconto: parseFloat(g(tot, 'vDesc')) || 0, icms: parseFloat(g(tot, 'vICMS')) || 0,
+            ipi: parseFloat(g(tot, 'vIPI')) || 0, total: parseFloat(g(tot, 'vNF')) || 0
+          },
+          transporte: {
+            modalidadeFrete: g(transp, 'modFrete'), transportadora: g(transporta, 'xNome'),
+            transportadoraCnpj: g(transporta, 'CNPJ'), pesoLiquido: pesoL, pesoBruto: pesoB, especie: esp
+          },
+          duplicatas: dups,
+          produtos,
+          informacoesComplementares: g(first('infAdic'), 'infCpl')
+        };
       }
 
       // Plano B: XML com defeito -> lê as tags com expressão regular
@@ -995,6 +1099,7 @@
           .filter(Boolean).join(' - ');
         return {
           id: 'nf_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7),
+          origem: 'XML',
           nf: nf || 'S/N',
           client: client || 'Cliente XML',
           address: address || 'Endereço não informado',
@@ -1214,6 +1319,7 @@
       function renderAll() {
         document.getElementById('tracking-threshold').value = state.threshold;
         computeAllAssignments();
+        if (typeof updateHistoryCars === 'function') updateHistoryCars();
         renderTodayCars();
         renderKPIs();
         renderRoutes();
@@ -1529,7 +1635,7 @@
       }
 
       // Tabs (4 views)
-      const TAB_VIEWS = ['rotas', 'importar', 'mapa', 'testador'];
+      const TAB_VIEWS = ['rotas', 'importar', 'mapa', 'testador', 'historico'];
       function switchTab(view) {
         TAB_VIEWS.forEach(v => {
           const sec = document.getElementById('view-' + v);
@@ -1538,6 +1644,7 @@
         document.querySelectorAll('.nav-tab').forEach(b => {
           b.classList.toggle('nav-tab-active', b.dataset.view === view);
         });
+        if (view === 'historico') renderHistory();
         if (view === 'mapa') {
           if (sjrpMap) sjrpMap.invalidateSize();
           renderSJRPMap();
@@ -1654,6 +1761,7 @@
             .filter(d => d.nf.trim() || d.client.trim())
             .map((d, idx) => ({
               id: 'nf_' + Date.now() + '_ocr_' + idx,
+              origem: 'Foto DANFE',
               nf: d.nf.trim() || ('OCR-' + (idx + 1)),
               client: d.client.trim() || 'Cliente DANFE',
               address: d.address.trim() || 'Endereço a confirmar',
@@ -1838,6 +1946,7 @@
 
         const { added } = addUniqueNFs([{
           id: 'nf_' + Date.now(),
+          origem: 'Manual',
           nf, client, address, city, boxes, value, manualCarId: null
         }]);
         if (added === 0) {
@@ -2451,6 +2560,229 @@
 
 
 
+      // ---------- HISTÓRICO PERMANENTE DE NOTAS ----------
+      const HISTORY_STORAGE = 'roteirizador_historico_v1';
+      let history = {};            // chave -> registro
+      let historyDirty = new Set(); // chaves que faltam enviar para a nuvem
+      let historyOpenKey = null;
+
+      function historyKeyOf(item) {
+        if (item.details && item.details.chave) return item.details.chave;
+        const k = normalizeNFKey(item.nf);
+        return k ? 'nf-' + k : 'id-' + item.id;
+      }
+
+      function loadHistory() {
+        try { history = JSON.parse(localStorage.getItem(HISTORY_STORAGE) || '{}') || {}; } catch (e) { history = {}; }
+        // Notas que já estavam no dia antes desta versão também entram no histórico
+        if (state.nfs.length) recordHistory(state.nfs, true);
+      }
+
+      function saveHistory() {
+        try {
+          localStorage.setItem(HISTORY_STORAGE, JSON.stringify(history));
+        } catch (e) {
+          showToast('Memória do navegador cheia. Conecte o Supabase (botão Nuvem) para guardar o histórico completo.', 'error');
+        }
+        if (typeof scheduleHistoryPush === 'function') scheduleHistoryPush();
+      }
+
+      function findHistoryKeyByNF(nf) {
+        const k = normalizeNFKey(nf);
+        if (!k) return null;
+        for (const key in history) if (normalizeNFKey(history[key].nf) === k) return key;
+        return null;
+      }
+
+      function recordHistory(items, silent) {
+        const now = new Date().toISOString();
+        let changed = false;
+        items.forEach(item => {
+          if (!item || (!item.nf && !item.client)) return;
+          let key = historyKeyOf(item);
+          // Se a mesma NF já existe com outra chave, usa a existente
+          if (!history[key]) key = findHistoryKeyByNF(item.nf) || key;
+          const old = history[key];
+          const rec = Object.assign({}, old || {}, {
+            key,
+            nf: item.nf, client: item.client, address: item.address, city: item.city,
+            boxes: item.boxes, value: item.value,
+            origem: item.origem || (old && old.origem) || 'Planilha / colado',
+            primeiraVez: (old && old.primeiraVez) || now,
+            ultimaVez: silent && old ? old.ultimaVez : now,
+            vezes: (old ? old.vezes || 1 : 0) + (silent && old ? 0 : 1)
+          });
+          // Não perde os detalhes do XML se depois a mesma nota vier por foto/manual
+          if (item.details) rec.details = item.details;
+          else if (old && old.details) rec.details = old.details;
+          if (old && JSON.stringify(old) === JSON.stringify(rec)) return;
+          history[key] = rec;
+          historyDirty.add(key);
+          changed = true;
+        });
+        if (changed) saveHistory();
+      }
+
+      function updateHistoryCars() {
+        let changed = false;
+        const byNF = {};
+        for (const k in history) { const nk = normalizeNFKey(history[k].nf); if (nk) byNF[nk] = k; }
+        state.nfs.forEach(n => {
+          const key = byNF[normalizeNFKey(n.nf)];
+          if (!key) return;
+          const a = state.assignments[n.id];
+          const car = a && state.cars.find(c => c.id === a.carId);
+          const name = car ? car.name : '';
+          if (name && history[key].carro !== name) {
+            history[key].carro = name;
+            historyDirty.add(key);
+            changed = true;
+          }
+        });
+        if (changed) saveHistory();
+      }
+
+      function fmtDateBR(iso) {
+        if (!iso) return '';
+        const d = new Date(iso.length === 10 ? iso + 'T12:00:00' : iso);
+        return isNaN(d) ? iso : d.toLocaleDateString('pt-BR');
+      }
+      function fmtDateTimeBR(iso) {
+        const d = new Date(iso);
+        return isNaN(d) ? '' : d.toLocaleDateString('pt-BR') + ' ' + d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+      }
+      function localDay(iso) {
+        const d = new Date(iso);
+        if (isNaN(d)) return '';
+        return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+      }
+
+      function historyList() {
+        const q = normalizeText(document.getElementById('hist-search').value);
+        const day = document.getElementById('hist-date').value;
+        return Object.values(history)
+          .filter(r => !day || localDay(r.ultimaVez) === day || localDay(r.primeiraVez) === day)
+          .filter(r => {
+            if (!q) return true;
+            const d = r.details || {};
+            const hay = [r.nf, r.client, r.city, r.address, r.carro, r.origem, d.chave,
+              d.destinatario && d.destinatario.documento, d.emitente && d.emitente.nome,
+              (d.produtos || []).map(p => p.descricao + ' ' + p.codigo).join(' ')].join(' ');
+            return normalizeText(hay).includes(q);
+          })
+          .sort((a, b) => (b.ultimaVez || '').localeCompare(a.ultimaVez || ''));
+      }
+
+      function historyDetailsHtml(r) {
+        const d = r.details;
+        const e = escapeHtmlSafe;
+        const row = (label, val) => val ? `<div><span class="text-slate-500">${label}:</span> <strong>${e(String(val))}</strong></div>` : '';
+        let html = '<div class="grid grid-cols-1 md:grid-cols-3 gap-x-4 gap-y-1">';
+        html += row('Endereço', r.address) + row('Cidade', r.city) + row('Origem', r.origem) +
+          row('Primeira vez', fmtDateTimeBR(r.primeiraVez)) + row('Última vez', fmtDateTimeBR(r.ultimaVez)) + row('Vezes puxada', r.vezes);
+        if (d) {
+          const en = d.endereco || {}, de = d.destinatario || {}, em = d.emitente || {}, v = d.valores || {}, t = d.transporte || {};
+          html += row('Chave de acesso', d.chave) + row('Série', d.serie) + row('Natureza', d.natureza) +
+            row('CNPJ/CPF cliente', de.documento) + row('IE', de.ie) + row('Telefone', de.fone) + row('E-mail', de.email) +
+            row('UF', en.uf) + row('Complemento', en.complemento) +
+            row('Emitente', em.nome) + row('CNPJ emitente', em.cnpj) +
+            row('Valor produtos', v.produtos ? formatBRL(v.produtos) : '') + row('Frete', v.frete ? formatBRL(v.frete) : '') +
+            row('Desconto', v.desconto ? formatBRL(v.desconto) : '') + row('ICMS', v.icms ? formatBRL(v.icms) : '') +
+            row('Transportadora', t.transportadora) + row('Peso bruto (kg)', t.pesoBruto || '') + row('Peso líquido (kg)', t.pesoLiquido || '') +
+            row('Espécie', t.especie);
+        }
+        html += '</div>';
+        if (d && d.duplicatas && d.duplicatas.length) {
+          html += '<div class="mt-2"><span class="text-slate-500">Duplicatas:</span> ' +
+            d.duplicatas.map(x => `${e(x.numero)} — ${fmtDateBR(x.vencimento)} — ${formatBRL(x.valor)}`).join(' &bull; ') + '</div>';
+        }
+        if (d && d.produtos && d.produtos.length) {
+          html += '<div class="mt-2 overflow-x-auto"><table class="w-full text-left"><thead class="text-slate-500"><tr>' +
+            '<th class="pr-2">Código</th><th class="pr-2">Produto</th><th class="pr-2">Lote</th><th class="pr-2 text-right">Qtd</th><th class="pr-2">Un</th><th class="pr-2 text-right">Unit.</th><th class="text-right">Total</th></tr></thead><tbody>' +
+            d.produtos.map(p => `<tr class="border-t border-slate-200"><td class="pr-2 font-mono">${e(p.codigo)}</td><td class="pr-2">${e(p.descricao)}</td>` +
+              `<td class="pr-2">${e(p.lote || '')}</td><td class="pr-2 text-right">${p.qtd}</td><td class="pr-2">${e(p.un)}</td>` +
+              `<td class="pr-2 text-right">${formatBRL(p.vUnit)}</td><td class="text-right">${formatBRL(p.vTotal)}</td></tr>`).join('') +
+            '</tbody></table></div>';
+        }
+        if (d && d.informacoesComplementares) {
+          html += `<div class="mt-2 text-slate-600"><span class="text-slate-500">Informações complementares:</span> ${e(d.informacoesComplementares)}</div>`;
+        }
+        if (!d) html += '<div class="mt-2 text-slate-500">Nota sem XML: só os dados básicos foram guardados. Importe o XML dela para guardar produtos, chave, CNPJ etc.</div>';
+        return html;
+      }
+
+      function renderHistory() {
+        const body = document.getElementById('hist-body');
+        if (!body) return;
+        const list = historyList();
+        document.getElementById('hist-count').textContent = Object.keys(history).length + ' nota(s)';
+        document.getElementById('hist-empty').classList.toggle('hidden', list.length > 0);
+        const e = escapeHtmlSafe;
+        body.innerHTML = list.slice(0, 500).map(r => {
+          const open = r.key === historyOpenKey;
+          return `<tr data-hist-key="${e(r.key)}" class="border-t border-slate-100 hover:bg-slate-50 cursor-pointer ${open ? 'bg-teal-50/60' : ''}">
+              <td class="py-1.5 pr-2 whitespace-nowrap">${fmtDateTimeBR(r.ultimaVez)}</td>
+              <td class="pr-2 font-mono">${e(r.nf)}</td>
+              <td class="pr-2 whitespace-nowrap">${fmtDateBR(r.details && r.details.emissao)}</td>
+              <td class="pr-2">${e(r.client)}</td>
+              <td class="pr-2">${e(r.city || '')}</td>
+              <td class="pr-2 text-right">${r.boxes || ''}</td>
+              <td class="pr-2 text-right whitespace-nowrap">${formatBRL(r.value || 0)}</td>
+              <td class="pr-2">${e(r.carro || '')}</td>
+              <td class="pr-2">${e(r.origem || '')}</td>
+              <td class="text-right no-print"><button type="button" data-hist-del="${e(r.key)}" title="Excluir do histórico" class="p-1 text-slate-400 hover:text-rose-600 cursor-pointer">✕</button></td>
+            </tr>` + (open ? `<tr><td colspan="10" class="bg-slate-50 border-t border-slate-100 p-3">${historyDetailsHtml(r)}</td></tr>` : '');
+        }).join('');
+      }
+
+      function csvCell(v) {
+        const t = (v === undefined || v === null) ? '' : String(v);
+        return /[";\n\r]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t;
+      }
+      function numBR(n) { return (Number(n) || 0).toFixed(2).replace('.', ','); }
+
+      document.getElementById('btn-hist-export').addEventListener('click', () => {
+        const list = historyList();
+        if (!list.length) { showToast('Nada para exportar.', 'warn'); return; }
+        const head = ['Puxada em', 'Primeira vez', 'Vezes', 'NF', 'Série', 'Chave de acesso', 'Emissão', 'Cliente', 'CNPJ/CPF', 'IE', 'Telefone',
+          'Endereço', 'Bairro', 'Cidade', 'UF', 'CEP', 'Caixas', 'Peso bruto', 'Valor NF', 'Valor produtos', 'Frete', 'Carro', 'Origem',
+          'Emitente', 'Transportadora', 'Produtos'];
+        const rows = list.map(r => {
+          const d = r.details || {}, en = d.endereco || {}, de = d.destinatario || {}, v = d.valores || {}, t = d.transporte || {};
+          return [fmtDateTimeBR(r.ultimaVez), fmtDateTimeBR(r.primeiraVez), r.vezes, r.nf, d.serie, d.chave ? '​' + d.chave : '', fmtDateBR(d.emissao),
+            r.client, de.documento, de.ie, de.fone, r.address, en.bairro, r.city, en.uf, en.cep, r.boxes, t.pesoBruto || '', numBR(r.value),
+            v.produtos ? numBR(v.produtos) : '', v.frete ? numBR(v.frete) : '', r.carro, r.origem, (d.emitente || {}).nome, t.transportadora,
+            (d.produtos || []).map(p => `${p.qtd} ${p.un} ${p.descricao}`).join(' | ')].map(csvCell).join(';');
+        });
+        const blob = new Blob(['﻿' + head.join(';') + '\r\n' + rows.join('\r\n')], { type: 'text/csv;charset=utf-8' });
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = 'historico-notas-' + localDay(new Date().toISOString()) + '.csv';
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+      });
+
+      document.getElementById('hist-search').addEventListener('input', renderHistory);
+      document.getElementById('hist-date').addEventListener('change', renderHistory);
+      document.getElementById('hist-body').addEventListener('click', (ev) => {
+        const del = ev.target.closest('button[data-hist-del]');
+        if (del) {
+          ev.stopPropagation();
+          const key = del.dataset.histDel;
+          if (!confirm(`Excluir a NF ${history[key] ? history[key].nf : ''} do histórico?`)) return;
+          delete history[key];
+          historyDirty.delete(key);
+          saveHistory();
+          if (typeof cloudDeleteHistory === 'function') cloudDeleteHistory(key);
+          renderHistory();
+          return;
+        }
+        const tr = ev.target.closest('tr[data-hist-key]');
+        if (!tr) return;
+        historyOpenKey = historyOpenKey === tr.dataset.histKey ? null : tr.dataset.histKey;
+        renderHistory();
+      });
+
       // ---------- NUVEM (Supabase via REST, sem SDK) ----------
       const CLOUD_CFG_STORAGE = 'roteirizador_supabase_cfg_v1';
       const CLOUD_TABLE = 'roteirizador_estado';
@@ -2472,7 +2804,7 @@
         return u;
       }
 
-      async function cloudRequest(cfg, method, query, body, extraHeaders) {
+      async function cloudRequest(cfg, method, query, body, extraHeaders, table) {
         const headers = Object.assign({
           apikey: cfg.key,
           'Content-Type': 'application/json'
@@ -2481,7 +2813,7 @@
         if (/^eyJ/.test(cfg.key)) headers.Authorization = 'Bearer ' + cfg.key;
         let resp;
         try {
-          resp = await fetch(`${cfg.url}/rest/v1/${CLOUD_TABLE}${query || ''}`, {
+          resp = await fetch(`${cfg.url}/rest/v1/${table || CLOUD_TABLE}${query || ''}`, {
             method, headers, body: body ? JSON.stringify(body) : undefined
           });
         } catch (e) {
@@ -2559,6 +2891,7 @@
           cloudReady = true;
           setCloudStatus('Conectado', 'ok');
           markSynced();
+          pullHistory();
           if (!Array.isArray(rows) || rows.length === 0) {
             if (!silent) showToast('Nada salvo ainda com esse código. Enviando os dados atuais...', 'warn');
             await cloudPush(true);
@@ -2578,6 +2911,78 @@
           else console.warn('Supabase:', err.message);
           return false;
         }
+      }
+
+      // Histórico: uma linha por nota na tabela roteirizador_notas
+      const HISTORY_TABLE = 'roteirizador_notas';
+      let historyPushTimer = null;
+      let historyCloudOk = false;
+
+      function scheduleHistoryPush() {
+        if (!historyCloudOk || !getCloudCfg()) return;
+        clearTimeout(historyPushTimer);
+        historyPushTimer = setTimeout(() => pushHistory(), 2000);
+      }
+
+      async function pushHistory(all) {
+        const cfg = getCloudCfg();
+        if (!cfg) return;
+        const keys = all ? Object.keys(history) : Array.from(historyDirty);
+        if (!keys.length) return;
+        const rows = keys.filter(k => history[k]).map(k => ({
+          id: cfg.room + ':' + k, operacao: cfg.room, nf: String(history[k].nf || ''),
+          dados: history[k], atualizado_em: new Date().toISOString()
+        }));
+        try {
+          for (let i = 0; i < rows.length; i += 200) {
+            await cloudRequest(cfg, 'POST', '?on_conflict=id', rows.slice(i, i + 200),
+              { Prefer: 'resolution=merge-duplicates,return=minimal' }, HISTORY_TABLE);
+          }
+          keys.forEach(k => historyDirty.delete(k));
+        } catch (err) {
+          console.warn('Histórico na nuvem:', err.message);
+          if (/Tabela não encontrada/.test(err.message)) {
+            historyCloudOk = false;
+            showToast('Para guardar o histórico na nuvem, rode de novo o supabase.sql (tabela roteirizador_notas).', 'warn');
+          }
+        }
+      }
+
+      async function pullHistory() {
+        const cfg = getCloudCfg();
+        if (!cfg) return;
+        try {
+          let offset = 0, got = 0;
+          do {
+            const rows = await cloudRequest(cfg, 'GET', '?select=dados&operacao=eq.' + encodeURIComponent(cfg.room) +
+              '&order=id&limit=1000&offset=' + offset, null, null, HISTORY_TABLE);
+            got = Array.isArray(rows) ? rows.length : 0;
+            (rows || []).forEach(r => {
+              const d = r.dados;
+              if (!d || !d.key) return;
+              const local = history[d.key];
+              if (!local || (d.ultimaVez || '') > (local.ultimaVez || '')) history[d.key] = Object.assign({}, local || {}, d, { details: d.details || (local && local.details) });
+            });
+            offset += got;
+          } while (got === 1000);
+          try { localStorage.setItem(HISTORY_STORAGE, JSON.stringify(history)); } catch (e) {}
+          historyCloudOk = true;
+          await pushHistory(true); // envia o que só existia neste aparelho
+          renderHistory();
+        } catch (err) {
+          console.warn('Histórico na nuvem:', err.message);
+          if (/Tabela não encontrada/.test(err.message)) {
+            showToast('Para guardar o histórico na nuvem, rode de novo o supabase.sql (tabela roteirizador_notas).', 'warn');
+          }
+        }
+      }
+
+      async function cloudDeleteHistory(key) {
+        const cfg = getCloudCfg();
+        if (!cfg || !historyCloudOk) return;
+        try {
+          await cloudRequest(cfg, 'DELETE', '?id=eq.' + encodeURIComponent(cfg.room + ':' + key), null, { Prefer: 'return=minimal' }, HISTORY_TABLE);
+        } catch (err) { console.warn('Histórico na nuvem:', err.message); }
       }
 
       function scheduleCloudPush() {
@@ -2621,6 +3026,7 @@
       document.getElementById('btn-cloud-clear').addEventListener('click', () => {
         try { localStorage.removeItem(CLOUD_CFG_STORAGE); } catch (e) {}
         cloudReady = false;
+        historyCloudOk = false;
         ['cloud-url-input', 'cloud-key-input', 'cloud-room-input'].forEach(id => { document.getElementById(id).value = ''; });
         document.getElementById('cloud-last-sync').textContent = '';
         setCloudStatus('Desconectado', 'off');
@@ -2647,6 +3053,7 @@
       })();
 
       loadState();
+      loadHistory();
       updateAIKeyUI();
       renderAll();
       if (getCloudCfg()) cloudPull(true);

@@ -34,3 +34,35 @@ create policy "roteirizador_update" on public.roteirizador_estado
   for update to anon, authenticated using (true) with check (true);
 
 grant select, insert, update on public.roteirizador_estado to anon, authenticated;
+
+-- ---------------------------------------------------------------------
+-- Histórico permanente: uma linha por nota fiscal puxada no app
+-- ---------------------------------------------------------------------
+create table if not exists public.roteirizador_notas (
+  id            text primary key,              -- "<código da operação>:<chave da nota>"
+  operacao      text not null,                 -- código da operação digitado no app
+  nf            text,
+  dados         jsonb not null default '{}'::jsonb,
+  atualizado_em timestamptz not null default now()
+);
+
+create index if not exists roteirizador_notas_operacao_idx on public.roteirizador_notas (operacao);
+create index if not exists roteirizador_notas_nf_idx on public.roteirizador_notas (nf);
+
+alter table public.roteirizador_notas enable row level security;
+
+drop policy if exists "notas_select" on public.roteirizador_notas;
+drop policy if exists "notas_insert" on public.roteirizador_notas;
+drop policy if exists "notas_update" on public.roteirizador_notas;
+drop policy if exists "notas_delete" on public.roteirizador_notas;
+
+create policy "notas_select" on public.roteirizador_notas
+  for select to anon, authenticated using (true);
+create policy "notas_insert" on public.roteirizador_notas
+  for insert to anon, authenticated with check (true);
+create policy "notas_update" on public.roteirizador_notas
+  for update to anon, authenticated using (true) with check (true);
+create policy "notas_delete" on public.roteirizador_notas
+  for delete to anon, authenticated using (true);
+
+grant select, insert, update, delete on public.roteirizador_notas to anon, authenticated;

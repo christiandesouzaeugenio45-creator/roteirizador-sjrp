@@ -20,6 +20,17 @@ Roteirizador de cargas para São José do Rio Preto e região. É um site de um 
 Qualquer pessoa com a URL + chave anon consegue ler e gravar nessa tabela, então use um
 código de operação difícil de adivinhar.
 
+## Histórico de Notas
+
+Toda nota puxada (XML, foto, colada ou manual) fica guardada na aba **Histórico de Notas**,
+mesmo depois de "Zerar Notas". Das notas em XML ficam guardados também chave de acesso,
+emissão, CNPJ, telefone, produtos (com lote), pesos, duplicatas, transportadora etc.
+Dá para buscar, filtrar por dia e exportar para Excel (CSV).
+
+Com o Supabase conectado, o histórico vai para a tabela `roteirizador_notas`
+(uma linha por nota). Se você já tinha rodado o `supabase.sql` antes, **rode de novo**
+para criar essa tabela.
+
 ## Publicar o site
 
 O Supabase não hospeda páginas HTML. Para colocar o site no ar, use o GitHub Pages:
