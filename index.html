@@ -9,6 +9,7 @@
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js"></script>
+  <script src="https://unpkg.com/@zxing/library@0.19.1/umd/index.min.js"></script>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
@@ -357,10 +358,59 @@
               <span>Importar XML (NF-e) ou CSV</span>
               <input id="csv-file-input" type="file" accept=".xml,.zip,.csv,.txt,.tsv,text/xml,application/xml,application/zip,application/x-zip-compressed,text/csv,text/plain" multiple class="hidden" />
             </label>
+            <button id="btn-open-barcode" type="button"
+              class="inline-flex items-center gap-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-300 text-xs font-semibold px-3 py-1.5 rounded-lg cursor-pointer transition">
+              <i data-lucide="scan-barcode" class="w-3.5 h-3.5"></i>
+              <span>Ler chave / código de barras</span>
+            </button>
             <button id="btn-clear-nfs" type="button"
               class="inline-flex items-center gap-1 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-medium px-2.5 py-1.5 rounded-lg transition cursor-pointer">
               <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
               <span>Zerar Notas</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Painel: Leitor de chave de acesso / codigo de barras (DANFE) -->
+        <div id="barcode-panel" class="hidden mb-3 border border-indigo-200 bg-indigo-50/50 rounded-xl p-3 space-y-3">
+          <div class="flex items-center justify-between gap-2">
+            <div class="flex items-center gap-2">
+              <i data-lucide="scan-barcode" class="w-4 h-4 text-indigo-700"></i>
+              <div>
+                <div class="text-xs font-bold text-slate-900">Ler chave de acesso do DANFE</div>
+                <div class="text-[11px] text-slate-600">Mire a câmera no código de barras, use uma foto, ou digite os 44 números da chave.</div>
+              </div>
+            </div>
+            <button id="btn-close-barcode" type="button" class="text-xs font-medium text-slate-600 hover:text-slate-900 bg-white border border-slate-300 px-2.5 py-1 rounded-lg cursor-pointer">Fechar</button>
+          </div>
+
+          <div id="barcode-video-wrap" class="hidden relative rounded-xl overflow-hidden border border-slate-300 bg-black">
+            <video id="barcode-video" class="w-full max-h-64 object-cover" muted playsinline></video>
+            <div class="absolute inset-x-8 top-1/2 -translate-y-1/2 h-14 border-2 border-indigo-400 rounded-lg pointer-events-none"></div>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-2">
+            <button id="btn-bc-camera" type="button" class="inline-flex items-center gap-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold px-3 py-1.5 rounded-lg cursor-pointer">
+              <i data-lucide="camera" class="w-3.5 h-3.5"></i><span id="bc-camera-label">Abrir câmera</span>
+            </button>
+            <label class="inline-flex items-center gap-1.5 bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 text-xs font-semibold px-3 py-1.5 rounded-lg cursor-pointer">
+              <i data-lucide="image" class="w-3.5 h-3.5"></i><span>Usar foto</span>
+              <input id="bc-photo-input" type="file" accept="image/*" class="hidden" />
+            </label>
+          </div>
+
+          <div class="flex flex-col gap-1">
+            <label class="text-[11px] font-semibold text-slate-600">Chave de acesso (44 números)</label>
+            <input id="bc-key-input" type="text" inputmode="numeric" placeholder="Cole ou digite os 44 dígitos da chave"
+              class="w-full text-xs font-mono bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 focus:outline-none focus:border-indigo-500" />
+          </div>
+
+          <div id="bc-parsed" class="hidden text-[11px] bg-white border border-slate-200 rounded-lg p-2.5 space-y-0.5"></div>
+
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <span id="bc-status" class="text-[11px] text-slate-500">Aponte para o código de barras do DANFE.</span>
+            <button id="btn-bc-fill" type="button" class="inline-flex items-center gap-1.5 bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold px-3.5 py-1.5 rounded-lg cursor-pointer">
+              <i data-lucide="plus-circle" class="w-3.5 h-3.5"></i><span>Usar no cadastro rápido</span>
             </button>
           </div>
         </div>
@@ -568,7 +618,7 @@
       //   versão nova o app guarda um backup completo ANTES de qualquer coisa.
       // * Nunca troque/apague as chaves do localStorage sem migrar os dados.
       // =====================================================================
-      const APP_VERSION = '2026.12.11-4';
+      const APP_VERSION = '2026.12.11-5';
       const APP_VERSION_KEY = 'roteirizador_app_version';
       const APP_KEY_PREFIXES = ['roteirizador_', 'sjrp-'];
       const BACKUP_EXCLUDE_FROM_FILE = ['roteirizador_gemini_key_v1'];
@@ -2127,6 +2177,122 @@
         renderAll();
         showToast(`NF #${nf} roteirizada automaticamente!`);
       });
+
+      // ===== Leitor de chave de acesso / codigo de barras (DANFE) =====
+      const UF_CODES = { '11':'RO','12':'AC','13':'AM','14':'RR','15':'PA','16':'AP','17':'TO','21':'MA','22':'PI','23':'CE','24':'RN','25':'PB','26':'PE','27':'AL','28':'SE','29':'BA','31':'MG','32':'ES','33':'RJ','35':'SP','41':'PR','42':'SC','43':'RS','50':'MS','51':'MT','52':'GO','53':'DF' };
+      function bcOnlyDigits(s) { return (s || '').replace(/\D/g, ''); }
+      function chaveDV(c43) {
+        let soma = 0, peso = 2;
+        for (let i = c43.length - 1; i >= 0; i--) { soma += parseInt(c43[i], 10) * peso; peso = peso === 9 ? 2 : peso + 1; }
+        const resto = soma % 11;
+        return (resto === 0 || resto === 1) ? 0 : 11 - resto;
+      }
+      function parseChaveAcesso(raw) {
+        const d = bcOnlyDigits(raw);
+        if (d.length !== 44) return { ok: false, error: 'A chave precisa ter 44 numeros (voce informou ' + d.length + ').' };
+        const cUF = d.slice(0, 2), aamm = d.slice(2, 6), cnpj = d.slice(6, 20), mod = d.slice(20, 22), serie = d.slice(22, 25), nNF = d.slice(25, 34), cDV = d.slice(43, 44);
+        const dvOk = String(chaveDV(d.slice(0, 43))) === cDV;
+        const cnpjFmt = cnpj.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, '$1.$2.$3/$4-$5');
+        return { ok: true, dvOk: dvOk, chave: d, uf: (UF_CODES[cUF] || cUF), cnpj: cnpj, cnpjFmt: cnpjFmt, modelo: mod, serie: String(parseInt(serie, 10)), nNF: String(parseInt(nNF, 10)), data: aamm.slice(2, 4) + '/20' + aamm.slice(0, 2) };
+      }
+      function renderChaveParsed(raw) {
+        const box = document.getElementById('bc-parsed');
+        const r = parseChaveAcesso(raw);
+        if (!r.ok) { box.classList.add('hidden'); return r; }
+        box.classList.remove('hidden');
+        box.innerHTML =
+          '<div><strong>NF n&ordm;:</strong> ' + r.nNF + ' &nbsp; <strong>S&eacute;rie:</strong> ' + r.serie + ' &nbsp; <strong>Modelo:</strong> ' + r.modelo + '</div>' +
+          '<div><strong>Emitente (CNPJ):</strong> ' + r.cnpjFmt + '</div>' +
+          '<div><strong>UF:</strong> ' + r.uf + ' &nbsp; <strong>Emiss&atilde;o:</strong> ' + r.data + '</div>' +
+          '<div class="' + (r.dvOk ? 'text-emerald-700' : 'text-rose-600') + ' font-semibold">' + (r.dvOk ? '&#10003; Chave v&aacute;lida (d&iacute;gito verificador confere)' : '&#9888; D&iacute;gito verificador n&atilde;o confere &mdash; confira a leitura') + '</div>' +
+          '<div class="text-slate-500 break-all">' + r.chave + '</div>';
+        return r;
+      }
+      let bcReader = null, bcCameraOn = false;
+      function bcSetStatus(msg, type) {
+        const el = document.getElementById('bc-status');
+        if (el) { el.textContent = msg; el.className = 'text-[11px] ' + (type === 'error' ? 'text-rose-600' : type === 'ok' ? 'text-emerald-700 font-semibold' : 'text-slate-500'); }
+      }
+      function openBarcodePanel() { document.getElementById('barcode-panel').classList.remove('hidden'); if (window.lucide) window.lucide.createIcons(); }
+      function closeBarcodePanel() { stopBarcodeCamera(); document.getElementById('barcode-panel').classList.add('hidden'); }
+      async function startBarcodeCamera() {
+        if (typeof ZXing === 'undefined') { bcSetStatus('O leitor nao carregou (sem internet para a biblioteca). Use "Usar foto" ou digite a chave.', 'error'); return; }
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { bcSetStatus('Este ambiente nao libera a camera (ex.: a previa do Claude). Funciona no site publicado. Use "Usar foto" ou digite a chave.', 'error'); return; }
+        try {
+          document.getElementById('barcode-video-wrap').classList.remove('hidden');
+          bcReader = bcReader || new ZXing.BrowserMultiFormatReader();
+          bcCameraOn = true;
+          document.getElementById('bc-camera-label').textContent = 'Parar camera';
+          bcSetStatus('Mirando... aponte para o codigo de barras do DANFE.');
+          let deviceId = null;
+          try {
+            const devices = await bcReader.listVideoInputDevices();
+            if (devices && devices.length) {
+              const back = devices.find(dv => /back|rear|environment|traseira/i.test(dv.label || ''));
+              deviceId = (back || devices[devices.length - 1]).deviceId;
+            }
+          } catch (e) {}
+          await bcReader.decodeFromVideoDevice(deviceId, 'barcode-video', (result) => { if (result) handleScanned(result.getText()); });
+        } catch (e) {
+          bcCameraOn = false;
+          document.getElementById('bc-camera-label').textContent = 'Abrir camera';
+          document.getElementById('barcode-video-wrap').classList.add('hidden');
+          bcSetStatus('Nao consegui abrir a camera (' + ((e && e.name) || 'erro') + '). Permita o acesso, use "Usar foto" ou digite a chave.', 'error');
+        }
+      }
+      function stopBarcodeCamera() {
+        try { if (bcReader && bcReader.reset) bcReader.reset(); } catch (e) {}
+        bcCameraOn = false;
+        const lbl = document.getElementById('bc-camera-label'); if (lbl) lbl.textContent = 'Abrir camera';
+        const wrap = document.getElementById('barcode-video-wrap'); if (wrap) wrap.classList.add('hidden');
+      }
+      function handleScanned(text) {
+        const d = bcOnlyDigits(text);
+        if (d.length >= 44) {
+          const chave = d.slice(0, 44);
+          document.getElementById('bc-key-input').value = chave;
+          const r = renderChaveParsed(chave);
+          stopBarcodeCamera();
+          if (navigator.vibrate) { try { navigator.vibrate(120); } catch (e) {} }
+          bcSetStatus(r.dvOk ? 'Chave lida! Clique em "Usar no cadastro rapido".' : 'Chave lida, mas o digito nao confere. Confira.', r.dvOk ? 'ok' : 'error');
+        } else {
+          bcSetStatus('Codigo lido (' + d.length + ' digitos) nao e uma chave de 44. Tente de novo.', 'error');
+        }
+      }
+      async function scanBarcodeFromFile(file) {
+        if (typeof ZXing === 'undefined') { bcSetStatus('O leitor nao carregou. Digite a chave manualmente.', 'error'); return; }
+        bcSetStatus('Lendo a foto...');
+        try {
+          bcReader = bcReader || new ZXing.BrowserMultiFormatReader();
+          const url = URL.createObjectURL(file);
+          const result = await bcReader.decodeFromImageUrl(url);
+          URL.revokeObjectURL(url);
+          handleScanned(result.getText());
+        } catch (e) {
+          bcSetStatus('Nao encontrei um codigo de barras legivel na foto. Tente mais perto e reto, ou digite a chave.', 'error');
+        }
+      }
+      function useChaveInQuickAdd() {
+        const r = parseChaveAcesso(document.getElementById('bc-key-input').value);
+        if (!r.ok) { bcSetStatus(r.error, 'error'); return; }
+        stopBarcodeCamera();
+        const qnf = document.getElementById('q-nf');
+        if (qnf) qnf.value = r.nNF;
+        bcSetStatus('NF n. ' + r.nNF + ' no cadastro rapido. Agora preencha cliente, endereco, cidade, caixas e valor.', 'ok');
+        showToast('NF #' + r.nNF + ' pronta no cadastro rapido (CNPJ ' + r.cnpjFmt + ') - complete os dados.');
+        const form = document.getElementById('quick-add-form');
+        if (form) form.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        setTimeout(() => { try { document.getElementById('q-client').focus(); } catch (e) {} }, 300);
+      }
+      (function wireBarcode() {
+        const on = (id, ev, fn) => { const el = document.getElementById(id); if (el) el.addEventListener(ev, fn); };
+        on('btn-open-barcode', 'click', openBarcodePanel);
+        on('btn-close-barcode', 'click', closeBarcodePanel);
+        on('btn-bc-camera', 'click', () => { if (bcCameraOn) stopBarcodeCamera(); else startBarcodeCamera(); });
+        on('bc-photo-input', 'change', (e) => { const f = e.target.files && e.target.files[0]; if (f) scanBarcodeFromFile(f); e.target.value = ''; });
+        on('bc-key-input', 'input', (e) => { renderChaveParsed(e.target.value); });
+        on('btn-bc-fill', 'click', useChaveInQuickAdd);
+      })();
 
       document.getElementById('btn-auto-route-all').addEventListener('click', () => {
         state.nfs.forEach(n => { n.manualCarId = null; });
