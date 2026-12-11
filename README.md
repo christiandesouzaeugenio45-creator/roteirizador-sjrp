@@ -31,6 +31,15 @@ Com o Supabase conectado, o histórico vai para a tabela `roteirizador_notas`
 (uma linha por nota). Se você já tinha rodado o `supabase.sql` antes, **rode de novo**
 para criar essa tabela.
 
+## Seus dados estão protegidos
+
+- Tudo é salvo na hora, a cada alteração.
+- Quando sai uma versão nova, aparece **"Nova versão disponível → Salvar e atualizar"**: o app
+  salva tudo, faz um backup e só então atualiza. Ao voltar, está tudo como você deixou.
+- Backups automáticos: na troca de versão, antes de baixar da nuvem, antes de zerar notas,
+  antes de restaurar e uma vez por dia. Veja e restaure pelo botão **Backup** no topo.
+- No botão **Backup** você também baixa um arquivo `.json` com tudo, para guardar fora do navegador.
+
 ## Publicar o site
 
 O Supabase não hospeda páginas HTML. Para colocar o site no ar, use o GitHub Pages:

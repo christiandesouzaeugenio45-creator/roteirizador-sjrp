@@ -143,6 +143,11 @@
           <span>Imprimir</span>
         </button>
 
+        <button id="btn-backup-toggle" type="button" title="Backups dos seus dados"
+          class="inline-flex items-center gap-1.5 h-9 px-3 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition cursor-pointer text-xs font-semibold">
+          <i data-lucide="shield-check" class="w-4 h-4"></i>
+          <span>Backup</span>
+        </button>
         <button id="btn-cloud-toggle" type="button" title="Salvar na nuvem (Supabase)"
           class="inline-flex items-center gap-1.5 h-9 px-3 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition cursor-pointer text-xs font-semibold">
           <i data-lucide="cloud" class="w-4 h-4"></i>
@@ -176,6 +181,35 @@
       </div>
     </div>
   </header>
+
+  <!-- Aviso de nova versão: salva tudo antes de atualizar -->
+  <div id="update-banner" class="hidden no-print fixed bottom-4 left-1/2 -translate-x-1/2 z-[2000] bg-slate-900 text-white rounded-xl shadow-lg px-4 py-3 flex flex-wrap items-center gap-3 text-xs max-w-[95vw]">
+    <i data-lucide="sparkles" class="w-4 h-4 text-teal-300"></i>
+    <span><strong>Nova versão do app disponível.</strong> Seus dados serão salvos (com backup) antes de atualizar.</span>
+    <button id="btn-apply-update" type="button" class="bg-teal-500 hover:bg-teal-600 text-white font-semibold px-3 py-1.5 rounded-lg cursor-pointer">Salvar e atualizar</button>
+    <button id="btn-dismiss-update" type="button" class="text-slate-300 hover:text-white cursor-pointer">Depois</button>
+  </div>
+
+  <!-- Painel de backups -->
+  <div id="backup-panel" class="hidden no-print max-w-7xl mx-auto px-4 mt-3">
+    <div class="bg-emerald-50 border border-emerald-200 rounded-xl p-3 space-y-2">
+      <div class="text-xs text-slate-700">
+        <strong class="text-emerald-900">Seus dados estão protegidos:</strong>
+        o app salva tudo a cada alteração e faz um <strong>backup automático</strong> antes de cada atualização, antes de baixar da nuvem,
+        antes de zerar notas e uma vez por dia. Você pode restaurar qualquer backup abaixo ou baixar um arquivo de backup para guardar.
+      </div>
+      <div class="flex flex-wrap items-center gap-2">
+        <button id="btn-backup-download" type="button" class="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold px-3 py-1.5 rounded-lg cursor-pointer">Baixar arquivo de backup</button>
+        <label class="bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 text-xs font-medium px-3 py-1.5 rounded-lg cursor-pointer">
+          Restaurar de arquivo
+          <input id="backup-file-input" type="file" accept=".json,application/json" class="hidden" />
+        </label>
+        <button id="btn-backup-now" type="button" class="bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 text-xs font-medium px-3 py-1.5 rounded-lg cursor-pointer">Fazer backup agora</button>
+        <span class="text-[11px] text-slate-500">Versão do app: <span id="app-version-label"></span></span>
+      </div>
+      <div id="backup-list" class="max-h-56 overflow-auto text-xs"></div>
+    </div>
+  </div>
 
   <!-- Painel de configuração do Supabase -->
   <div id="cloud-panel" class="hidden no-print max-w-7xl mx-auto px-4 mt-3">
@@ -528,6 +562,107 @@
     (function () {
       const STORAGE_KEY = 'roteirizador_dinamico_v7';
 
+      // =====================================================================
+      // PROTEÇÃO DE DADOS — leia antes de mudar qualquer coisa
+      // * Mude APP_VERSION a cada versão publicada: na primeira abertura da
+      //   versão nova o app guarda um backup completo ANTES de qualquer coisa.
+      // * Nunca troque/apague as chaves do localStorage sem migrar os dados.
+      // =====================================================================
+      const APP_VERSION = '2026.12.11-4';
+      const APP_VERSION_KEY = 'roteirizador_app_version';
+      const APP_KEY_PREFIXES = ['roteirizador_', 'sjrp-'];
+      const BACKUP_EXCLUDE_FROM_FILE = ['roteirizador_gemini_key_v1'];
+      const MAX_SNAPSHOTS = 40;
+
+      function isAppKey(k) {
+        return APP_KEY_PREFIXES.some(p => k.startsWith(p)) && k !== APP_VERSION_KEY;
+      }
+
+      // Copia de TUDO que o app guarda no navegador
+      function captureAppStorage() {
+        const data = {};
+        try {
+          for (let i = 0; i < localStorage.length; i++) {
+            const k = localStorage.key(i);
+            if (k && isAppKey(k)) data[k] = localStorage.getItem(k);
+          }
+        } catch (e) {}
+        return data;
+      }
+
+      // Foto dos dados no exato momento em que a página abriu (antes de qualquer código mexer)
+      const BOOT_SNAPSHOT = captureAppStorage();
+
+      const backupDB = (function () {
+        let dbPromise = null;
+        function open() {
+          if (dbPromise) return dbPromise;
+          dbPromise = new Promise((resolve, reject) => {
+            if (!window.indexedDB) return reject(new Error('IndexedDB indisponível'));
+            const req = indexedDB.open('roteirizador_backups', 1);
+            req.onupgradeneeded = () => {
+              const db = req.result;
+              if (!db.objectStoreNames.contains('snapshots')) db.createObjectStore('snapshots', { keyPath: 'id', autoIncrement: true });
+            };
+            req.onsuccess = () => resolve(req.result);
+            req.onerror = () => reject(req.error);
+          });
+          return dbPromise;
+        }
+        function tx(mode, fn) {
+          return open().then(db => new Promise((resolve, reject) => {
+            const t = db.transaction('snapshots', mode);
+            const store = t.objectStore('snapshots');
+            const out = fn(store);
+            t.oncomplete = () => resolve(out && out.result !== undefined ? out.result : out);
+            t.onerror = () => reject(t.error);
+          }));
+        }
+        return {
+          add: (rec) => tx('readwrite', st => st.add(rec)),
+          all: () => tx('readonly', st => st.getAll()),
+          get: (id) => tx('readonly', st => st.get(id)),
+          del: (id) => tx('readwrite', st => st.delete(id))
+        };
+      })();
+
+      async function saveSnapshot(reason, data) {
+        const snap = data || captureAppStorage();
+        if (!Object.keys(snap).length) return null;
+        const rec = { createdAt: new Date().toISOString(), reason, version: APP_VERSION, data: snap };
+        try {
+          const id = await backupDB.add(rec);
+          // mantém os mais recentes
+          const all = await backupDB.all();
+          if (all.length > MAX_SNAPSHOTS) {
+            all.sort((a, b) => a.id - b.id);
+            for (const old of all.slice(0, all.length - MAX_SNAPSHOTS)) await backupDB.del(old.id);
+          }
+          return id;
+        } catch (e) {
+          // Plano B: guarda pelo menos o último backup no próprio localStorage
+          try { localStorage.setItem('roteirizador_backup_emergencia', JSON.stringify(rec)); } catch (e2) {}
+          return null;
+        }
+      }
+
+      // Na primeira abertura de uma versão nova: backup ANTES de tudo
+      const BOOT_BACKUP = (async function () {
+        let prev = null;
+        try { prev = localStorage.getItem(APP_VERSION_KEY); } catch (e) {}
+        if (prev !== APP_VERSION && Object.keys(BOOT_SNAPSHOT).length) {
+          await saveSnapshot(`Antes da atualização ${prev || '(versão antiga)'} → ${APP_VERSION}`, BOOT_SNAPSHOT);
+        } else {
+          // backup diário automático
+          try {
+            const all = await backupDB.all();
+            const last = all.reduce((m, r) => (r.createdAt > m ? r.createdAt : m), '');
+            if (!last || Date.now() - new Date(last).getTime() > 20 * 3600 * 1000) await saveSnapshot('Backup automático diário', BOOT_SNAPSHOT);
+          } catch (e) {}
+        }
+        try { localStorage.setItem(APP_VERSION_KEY, APP_VERSION); } catch (e) {}
+      })();
+
       // Regional corridor knowledge around Araraquara -> São José do Rio Preto
       const CORRIDOR_CITIES = {
         noroeste: [
@@ -629,26 +764,53 @@
       };
 
       function loadState() {
+        let raw = null;
+        try { raw = localStorage.getItem(STORAGE_KEY); } catch (e) {}
+        if (!raw) return;
         try {
-          const raw = localStorage.getItem(STORAGE_KEY);
-          if (raw) {
-            const parsed = JSON.parse(raw);
-            if (Array.isArray(parsed.cars) && parsed.cars.length > 0) state.cars = parsed.cars;
-            if (Array.isArray(parsed.nfs)) state.nfs = parsed.nfs;
-            if (typeof parsed.threshold === 'number') state.threshold = parsed.threshold;
-          }
-        } catch (e) {}
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed.cars) && parsed.cars.length > 0) state.cars = parsed.cars;
+          if (Array.isArray(parsed.nfs)) state.nfs = parsed.nfs;
+          if (typeof parsed.threshold === 'number') state.threshold = parsed.threshold;
+          if (typeof parsed.updatedAt === 'number') state.updatedAt = parsed.updatedAt;
+        } catch (e) {
+          // Nunca descartar: guarda o conteúdo original antes de seguir
+          try { localStorage.setItem(STORAGE_KEY + '_recuperar_' + Date.now(), raw); } catch (e2) {}
+          saveSnapshot('Dados ilegíveis encontrados ao abrir (guardados para recuperação)', BOOT_SNAPSHOT);
+          setTimeout(() => showToast('Encontrei dados danificados e guardei uma cópia em Backup. Nada foi apagado.', 'warn'), 500);
+        }
       }
 
+      let saveErrorShown = false;
       function saveState() {
+        state.updatedAt = Date.now();
+        persistState();
+        if (typeof scheduleCloudPush === 'function') scheduleCloudPush();
+      }
+
+      // Grava no navegador sem marcar como alteração nova
+      function persistState() {
+        try {
+          const cur = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null');
+          if (cur && (cur.updatedAt || 0) > (state.updatedAt || 0)) {
+            // Outra aba gravou algo mais novo: guarda as duas versões antes de decidir
+            saveSnapshot('Conflito entre abas (dados da outra aba guardados)');
+          }
+        } catch (e) {}
         try {
           localStorage.setItem(STORAGE_KEY, JSON.stringify({
             threshold: state.threshold,
             cars: state.cars,
-            nfs: state.nfs
+            nfs: state.nfs,
+            updatedAt: state.updatedAt
           }));
-        } catch (e) {}
-        if (typeof scheduleCloudPush === 'function') scheduleCloudPush();
+          saveErrorShown = false;
+        } catch (e) {
+          if (!saveErrorShown) {
+            saveErrorShown = true;
+            showToast('Não consegui salvar no navegador (memória cheia). Baixe um backup em "Backup" e conecte a Nuvem.', 'error');
+          }
+        }
       }
 
       function normalizeText(str) {
@@ -1748,7 +1910,10 @@
         showToast('Notas de exemplo carregadas e separadas!');
       });
 
-      document.getElementById('btn-clear-nfs').addEventListener('click', () => {
+      document.getElementById('btn-clear-nfs').addEventListener('click', async () => {
+        if (!state.nfs.length) return;
+        if (!confirm(`Zerar as ${state.nfs.length} nota(s) do dia? (Elas continuam no Histórico e um backup será feito antes.)`)) return;
+        await saveSnapshot('Antes de zerar as notas do dia');
         state.nfs = [];
         saveState();
         renderAll();
@@ -2863,7 +3028,7 @@
       }
 
       function cloudPayload() {
-        return { threshold: state.threshold, cars: state.cars, nfs: state.nfs };
+        return { threshold: state.threshold, cars: state.cars, nfs: state.nfs, updatedAt: state.updatedAt || 0 };
       }
 
       async function cloudPush(silent) {
@@ -2901,9 +3066,22 @@
             return false;
           }
           const d = rows[0].dados || {};
+          const localAt = state.updatedAt || 0;
+          const cloudAt = typeof d.updatedAt === 'number' ? d.updatedAt : new Date(rows[0].atualizado_em || 0).getTime();
+          const localHasData = state.nfs.length > 0 || state.cars.some(c => c.cities.length);
+          if (localHasData && localAt > cloudAt) {
+            // Os dados deste aparelho são mais novos: não sobrescreve, envia para a nuvem
+            if (silent || !confirm('Os dados deste aparelho são MAIS NOVOS que os da nuvem. Substituir mesmo assim pelos da nuvem? (Um backup será feito antes.)')) {
+              await cloudPush(true);
+              if (!silent) showToast('Mantive os dados deste aparelho e enviei para a nuvem.');
+              return false;
+            }
+          }
+          if (localHasData) await saveSnapshot('Antes de baixar dados da nuvem');
           if (Array.isArray(d.cars) && d.cars.length > 0) state.cars = d.cars;
           if (Array.isArray(d.nfs)) state.nfs = d.nfs;
           if (typeof d.threshold === 'number') state.threshold = d.threshold;
+          state.updatedAt = cloudAt;
           try { localStorage.setItem(STORAGE_KEY, JSON.stringify(cloudPayload())); } catch (e) {}
           renderAll();
           if (!silent) showToast('Dados baixados da nuvem!');
@@ -3036,6 +3214,167 @@
         showToast('Supabase desconectado. Os dados continuam salvos neste navegador.', 'warn');
       });
 
+      // ---------- BACKUP: painel, arquivo, restauração ----------
+      function downloadJSON(obj, filename) {
+        const blob = new Blob([JSON.stringify(obj)], { type: 'application/json' });
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = filename;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+      }
+
+      function backupFileObject(data, reason) {
+        const clean = {};
+        Object.keys(data).forEach(k => { if (!BACKUP_EXCLUDE_FROM_FILE.includes(k)) clean[k] = data[k]; });
+        return { app: 'roteirizador-sjrp', version: APP_VERSION, createdAt: new Date().toISOString(), reason: reason || 'Backup manual', data: clean };
+      }
+
+      function summarizeSnapshot(data) {
+        let nfs = 0, hist = 0;
+        try { nfs = (JSON.parse(data[STORAGE_KEY] || '{}').nfs || []).length; } catch (e) {}
+        try { hist = Object.keys(JSON.parse(data['roteirizador_historico_v1'] || '{}')).length; } catch (e) {}
+        return `${nfs} nota(s) do dia • ${hist} no histórico`;
+      }
+
+      async function restoreData(data, label) {
+        if (!data || typeof data !== 'object') throw new Error('Backup inválido');
+        await saveSnapshot('Antes de restaurar: ' + label);
+        // marca como a versão mais nova, para a nuvem não sobrescrever a restauração
+        if (data[STORAGE_KEY]) {
+          try {
+            const st = JSON.parse(data[STORAGE_KEY]);
+            st.updatedAt = Date.now();
+            data = Object.assign({}, data, { [STORAGE_KEY]: JSON.stringify(st) });
+          } catch (e) {}
+        }
+        Object.keys(data).forEach(k => { if (isAppKey(k)) localStorage.setItem(k, data[k]); });
+        allowUnloadWithoutSave = true;
+        location.reload();
+      }
+
+      async function renderBackupList() {
+        const box = document.getElementById('backup-list');
+        document.getElementById('app-version-label').textContent = APP_VERSION;
+        let all = [];
+        try { all = await backupDB.all(); } catch (e) {}
+        if (!all.length) { box.innerHTML = '<p class="text-slate-500 py-2">Nenhum backup automático ainda.</p>'; return; }
+        all.sort((a, b) => b.id - a.id);
+        box.innerHTML = '<table class="w-full text-left"><tbody>' + all.map(r => `
+          <tr class="border-t border-emerald-100">
+            <td class="py-1 pr-2 whitespace-nowrap">${fmtDateTimeBR(r.createdAt)}</td>
+            <td class="pr-2">${escapeHtmlSafe(r.reason)}</td>
+            <td class="pr-2 text-slate-500 whitespace-nowrap">${summarizeSnapshot(r.data)}</td>
+            <td class="text-right whitespace-nowrap">
+              <button type="button" data-backup-restore="${r.id}" class="text-emerald-700 hover:underline font-semibold cursor-pointer mr-2">Restaurar</button>
+              <button type="button" data-backup-download="${r.id}" class="text-slate-600 hover:underline cursor-pointer">Baixar</button>
+            </td>
+          </tr>`).join('') + '</tbody></table>';
+      }
+
+      document.getElementById('btn-backup-toggle').addEventListener('click', () => {
+        document.getElementById('backup-panel').classList.toggle('hidden');
+        renderBackupList();
+      });
+      document.getElementById('btn-backup-now').addEventListener('click', async () => {
+        await saveSnapshot('Backup manual');
+        renderBackupList();
+        showToast('Backup feito!');
+      });
+      document.getElementById('btn-backup-download').addEventListener('click', () => {
+        downloadJSON(backupFileObject(captureAppStorage()), 'backup-roteirizador-' + localDay(new Date().toISOString()) + '.json');
+      });
+      document.getElementById('backup-file-input').addEventListener('change', async (e) => {
+        const file = e.target.files && e.target.files[0];
+        e.target.value = '';
+        if (!file) return;
+        try {
+          const obj = JSON.parse(await file.text());
+          if (obj.app !== 'roteirizador-sjrp' || !obj.data) throw new Error('Este arquivo não é um backup do roteirizador.');
+          if (!confirm(`Restaurar o backup de ${fmtDateTimeBR(obj.createdAt)} (${summarizeSnapshot(obj.data)})? Os dados atuais ficam guardados em um backup antes.`)) return;
+          await restoreData(obj.data, 'arquivo ' + file.name);
+        } catch (err) {
+          showToast('Não foi possível restaurar: ' + err.message, 'error');
+        }
+      });
+      document.getElementById('backup-list').addEventListener('click', async (e) => {
+        const r = e.target.closest('button[data-backup-restore]');
+        const d = e.target.closest('button[data-backup-download]');
+        if (!r && !d) return;
+        const rec = await backupDB.get(Number((r || d).dataset[r ? 'backupRestore' : 'backupDownload']));
+        if (!rec) return;
+        if (d) { downloadJSON(backupFileObject(rec.data, rec.reason), 'backup-roteirizador-' + rec.createdAt.slice(0, 16).replace(/[:T]/g, '-') + '.json'); return; }
+        if (!confirm(`Restaurar o backup "${rec.reason}" de ${fmtDateTimeBR(rec.createdAt)}? Os dados atuais ficam guardados em um backup antes.`)) return;
+        await restoreData(rec.data, rec.reason);
+      });
+
+      // ---------- ATUALIZAÇÃO SEGURA: avisa quando há versão nova e salva tudo antes ----------
+      let allowUnloadWithoutSave = false;
+      async function checkForUpdate() {
+        if (!/^https?:/.test(location.protocol)) return;
+        try {
+          const resp = await fetch(location.pathname + '?v=' + Date.now(), { cache: 'no-store' });
+          if (!resp.ok) return;
+          const html = await resp.text();
+          const m = html.match(/const APP_VERSION = '([^']+)'/);
+          if (m && m[1] !== APP_VERSION) document.getElementById('update-banner').classList.remove('hidden');
+        } catch (e) {}
+      }
+
+      async function flushAllToCloud(timeoutMs) {
+        const tasks = [];
+        if (getCloudCfg() && cloudReady) tasks.push(cloudPush(true));
+        if (getCloudCfg() && historyCloudOk) tasks.push(pushHistory());
+        if (!tasks.length) return;
+        await Promise.race([Promise.all(tasks), new Promise(r => setTimeout(r, timeoutMs || 4000))]);
+      }
+
+      document.getElementById('btn-apply-update').addEventListener('click', async () => {
+        const btn = document.getElementById('btn-apply-update');
+        btn.disabled = true;
+        btn.textContent = 'Salvando...';
+        await saveSnapshot('Antes de atualizar o app (versão ' + APP_VERSION + ')');
+        await flushAllToCloud(5000);
+        location.replace(location.pathname + '?atualizado=' + Date.now() + location.hash);
+      });
+      document.getElementById('btn-dismiss-update').addEventListener('click', () => {
+        document.getElementById('update-banner').classList.add('hidden');
+      });
+      setTimeout(checkForUpdate, 15000);
+      setInterval(checkForUpdate, 5 * 60 * 1000);
+
+      // Salva tudo sempre que a página for fechada, recarregada ou ficar em segundo plano
+      // Tudo já é gravado na hora de cada alteração. Ao fechar, só envia para a nuvem
+      // o que ainda estiver pendente (nunca regrava a cópia da memória por cima).
+      function saveEverythingNow() {
+        if (allowUnloadWithoutSave) return;
+        if (cloudPushTimer) { clearTimeout(cloudPushTimer); cloudPushTimer = null; flushAllToCloud(2000); }
+      }
+
+      // Outra aba do app alterou os dados: atualiza esta aba para não gravar por cima
+      window.addEventListener('storage', (e) => {
+        if (e.key === STORAGE_KEY && e.newValue) {
+          try {
+            const st = JSON.parse(e.newValue);
+            if ((st.updatedAt || 0) >= (state.updatedAt || 0)) {
+              state.cars = Array.isArray(st.cars) && st.cars.length ? st.cars : state.cars;
+              state.nfs = Array.isArray(st.nfs) ? st.nfs : state.nfs;
+              if (typeof st.threshold === 'number') state.threshold = st.threshold;
+              state.updatedAt = st.updatedAt;
+              renderAll();
+            }
+          } catch (err) {}
+        } else if (e.key === HISTORY_STORAGE && e.newValue) {
+          try { history = JSON.parse(e.newValue) || history; renderHistory(); } catch (err) {}
+        }
+      });
+      window.addEventListener('pagehide', saveEverythingNow);
+      window.addEventListener('beforeunload', saveEverythingNow);
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'hidden') { saveEverythingNow(); flushAllToCloud(3000); }
+        else checkForUpdate();
+      });
+
       // ---------- TEMA (claro / escuro) ----------
       function applyTheme(t) {
         const dark = t === 'dark';
@@ -3059,7 +3398,7 @@
       loadHistory();
       updateAIKeyUI();
       renderAll();
-      if (getCloudCfg()) cloudPull(true);
+      BOOT_BACKUP.finally(() => { if (getCloudCfg()) cloudPull(true); });
     })();
   </script>
 </body>
