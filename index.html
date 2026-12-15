@@ -640,7 +640,7 @@
       //   versão nova o app guarda um backup completo ANTES de qualquer coisa.
       // * Nunca troque/apague as chaves do localStorage sem migrar os dados.
       // =====================================================================
-      const APP_VERSION = '2026.12.15-2';
+      const APP_VERSION = '2026.12.15-3';
       const APP_VERSION_KEY = 'roteirizador_app_version';
       const APP_KEY_PREFIXES = ['roteirizador_', 'sjrp-'];
       const BACKUP_EXCLUDE_FROM_FILE = ['roteirizador_gemini_key_v1'];
@@ -1721,7 +1721,7 @@
                   <strong>Rota:</strong> <span class="text-teal-700 font-semibold">Araraquara</span>
                   ${group.car.cities.map((c, ci) => `<span class="text-slate-400">&rarr;</span><span class="inline-flex items-center gap-1 bg-teal-50 border border-teal-200 text-teal-800 font-semibold rounded-full pl-2 pr-1 py-0.5">${escapeHtmlSafe(c)}<button type="button" data-action="remove-city" data-car-id="${group.car.id}" data-city-index="${ci}" title="Tirar esta cidade" class="w-4 h-4 inline-flex items-center justify-center rounded-full text-teal-600 hover:bg-teal-100 hover:text-rose-600 cursor-pointer">&times;</button></span>`).join('')}
                   <span class="inline-flex items-center gap-1 no-print">
-                    <input type="text" data-city-input="${group.car.id}" placeholder="Nova cidade"
+                    <input type="text" data-city-input="${group.car.id}" placeholder="Nova cidade" autocomplete="off"
                       class="w-32 text-[11px] bg-white border border-slate-300 rounded-lg px-2 py-0.5 focus:outline-none focus:border-teal-500" />
                     <button type="button" data-action="add-city" data-car-id="${group.car.id}"
                       class="inline-flex items-center gap-1 text-[11px] font-semibold text-white bg-teal-600 hover:bg-teal-700 px-2 py-0.5 rounded-lg cursor-pointer">
@@ -1958,9 +1958,104 @@
         if (again) again.focus();
         showToast(`${added.join(', ')} adicionada à rota de ${car.name}!`);
       }
+
+      // ---------- Sugestão de cidades no campo "Nova cidade" ----------
+      // Municípios do estado de SP (645), mais as cidades já usadas nas notas e nos carros.
+      const SP_CITIES = ["Adamantina", "Adolfo", "Aguaí", "Águas da Prata", "Águas de Lindóia", "Águas de Santa Bárbara", "Águas de São Pedro", "Agudos", "Alambari", "Alfredo Marcondes", "Altair", "Altinópolis", "Alto Alegre", "Alumínio", "Álvares Florence", "Álvares Machado", "Álvaro de Carvalho", "Alvinlândia", "Americana", "Américo Brasiliense", "Américo de Campos", "Amparo", "Analândia", "Andradina", "Angatuba", "Anhembi", "Anhumas", "Aparecida", "Aparecida d'Oeste", "Apiaí", "Araçariguama", "Araçatuba", "Araçoiaba da Serra", "Aramina", "Arandu", "Arapeí", "Araraquara", "Araras", "Arco-Íris", "Arealva", "Areias", "Areiópolis", "Ariranha", "Artur Nogueira", "Arujá", "Aspásia", "Assis", "Atibaia", "Auriflama", "Avaí", "Avanhandava", "Avaré", "Bady Bassitt", "Balbinos", "Bálsamo", "Bananal", "Barão de Antonina", "Barbosa", "Bariri", "Barra Bonita", "Barra do Chapéu", "Barra do Turvo", "Barretos", "Barrinha", "Barueri", "Bastos", "Batatais", "Bauru", "Bebedouro", "Bento de Abreu", "Bernardino de Campos", "Bertioga", "Bilac", "Birigui", "Biritiba-Mirim", "Boa Esperança do Sul", "Bocaina", "Bofete", "Boituva", "Bom Jesus dos Perdões", "Bom Sucesso de Itararé", "Borá", "Boracéia", "Borborema", "Borebi", "Botucatu", "Bragança Paulista", "Braúna", "Brejo Alegre", "Brodowski", "Brotas", "Buri", "Buritama", "Buritizal", "Cabrália Paulista", "Cabreúva", "Caçapava", "Cachoeira Paulista", "Caconde", "Cafelândia", "Caiabu", "Caieiras", "Caiuá", "Cajamar", "Cajati", "Cajobi", "Cajuru", "Campina do Monte Alegre", "Campinas", "Campo Limpo Paulista", "Campos do Jordão", "Campos Novos Paulista", "Cananéia", "Canas", "Cândido Mota", "Cândido Rodrigues", "Canitar", "Capão Bonito", "Capela do Alto", "Capivari", "Caraguatatuba", "Carapicuíba", "Cardoso", "Casa Branca", "Cássia dos Coqueiros", "Castilho", "Catanduva", "Catiguá", "Cedral", "Cerqueira César", "Cerquilho", "Cesário Lange", "Charqueada", "Chavantes", "Clementina", "Colina", "Colômbia", "Conchal", "Conchas", "Cordeirópolis", "Coroados", "Coronel Macedo", "Corumbataí", "Cosmópolis", "Cosmorama", "Cotia", "Cravinhos", "Cristais Paulista", "Cruzália", "Cruzeiro", "Cubatão", "Cunha", "Descalvado", "Diadema", "Dirce Reis", "Divinolândia", "Dobrada", "Dois Córregos", "Dolcinópolis", "Dourado", "Dracena", "Duartina", "Dumont", "Echaporã", "Eldorado", "Elias Fausto", "Elisiário", "Embaúba", "Embu", "Embu-Guaçu", "Emilianópolis", "Engenheiro Coelho", "Espírito Santo do Pinhal", "Espírito Santo do Turvo", "Estiva Gerbi", "Estrela d'Oeste", "Estrela do Norte", "Euclides da Cunha Paulista", "Fartura", "Fernando Prestes", "Fernandópolis", "Fernão", "Ferraz de Vasconcelos", "Flora Rica", "Floreal", "Florínia", "Flórida Paulista", "Franca", "Francisco Morato", "Franco da Rocha", "Gabriel Monteiro", "Gália", "Garça", "Gastão Vidigal", "Gavião Peixoto", "General Salgado", "Getulina", "Glicério", "Guaiçara", "Guaimbê", "Guaíra", "Guapiaçu", "Guapiara", "Guará", "Guaraçaí", "Guaraci", "Guarani d'Oeste", "Guarantã", "Guararapes", "Guararema", "Guaratinguetá", "Guareí", "Guariba", "Guarujá", "Guarulhos", "Guatapará", "Guzolândia", "Herculândia", "Holambra", "Hortolândia", "Iacanga", "Iacri", "Iaras", "Ibaté", "Ibirá", "Ibirarema", "Ibitinga", "Ibiúna", "Icém", "Iepê", "Igaraçu do Tietê", "Igarapava", "Igaratá", "Iguape", "Ilha Comprida", "Ilha Solteira", "Ilhabela", "Indaiatuba", "Indiana", "Indiaporã", "Inúbia Paulista", "Ipauçu", "Iperó", "Ipeúna", "Ipiguá", "Iporanga", "Ipuã", "Iracemápolis", "Irapuã", "Irapuru", "Itaberá", "Itaí", "Itajobi", "Itaju", "Itanhaém", "Itaóca", "Itapecerica da Serra", "Itapetininga", "Itapeva", "Itapevi", "Itapira", "Itapirapuã Paulista", "Itápolis", "Itaporanga", "Itapuí", "Itapura", "Itaquaquecetuba", "Itararé", "Itariri", "Itatiba", "Itatinga", "Itirapina", "Itirapuã", "Itobi", "Itu", "Itupeva", "Ituverava", "Jaborandi", "Jaboticabal", "Jacareí", "Jaci", "Jacupiranga", "Jaguariúna", "Jales", "Jambeiro", "Jandira", "Jardinópolis", "Jarinu", "Jaú", "Jeriquara", "Joanópolis", "João Ramalho", "José Bonifácio", "Júlio Mesquita", "Jumirim", "Jundiaí", "Junqueirópolis", "Juquiá", "Juquitiba", "Lagoinha", "Laranjal Paulista", "Lavínia", "Lavrinhas", "Leme", "Lençóis Paulista", "Limeira", "Lindóia", "Lins", "Lorena", "Lourdes", "Louveira", "Lucélia", "Lucianópolis", "Luís Antônio", "Luiziânia", "Lupércio", "Lutécia", "Macatuba", "Macaubal", "Macedônia", "Magda", "Mairinque", "Mairiporã", "Manduri", "Marabá Paulista", "Maracaí", "Marapoama", "Mariápolis", "Marília", "Marinópolis", "Martinópolis", "Matão", "Mauá", "Mendonça", "Meridiano", "Mesópolis", "Miguelópolis", "Mineiros do Tietê", "Mira Estrela", "Miracatu", "Mirandópolis", "Mirante do Paranapanema", "Mirassol", "Mirassolândia", "Mococa", "Mogi das Cruzes", "Mogi-Guaçu", "Mogi-Mirim", "Mombuca", "Monções", "Mongaguá", "Monte Alegre do Sul", "Monte Alto", "Monte Aprazível", "Monte Azul Paulista", "Monte Castelo", "Monte Mor", "Monteiro Lobato", "Morro Agudo", "Morungaba", "Motuca", "Murutinga do Sul", "Nantes", "Narandiba", "Natividade da Serra", "Nazaré Paulista", "Neves Paulista", "Nhandeara", "Nipoã", "Nova Aliança", "Nova Campina", "Nova Canaã Paulista", "Nova Castilho", "Nova Europa", "Nova Granada", "Nova Guataporanga", "Nova Independência", "Nova Luzitânia", "Nova Odessa", "Novais", "Novo Horizonte", "Nuporanga", "Ocauçu", "Óleo", "Olímpia", "Onda Verde", "Oriente", "Orindiúva", "Orlândia", "Osasco", "Oscar Bressane", "Osvaldo Cruz", "Ourinhos", "Ouro Verde", "Ouroeste", "Pacaembu", "Palestina", "Palmares Paulista", "Palmeira d'Oeste", "Palmital", "Panorama", "Paraguaçu Paulista", "Paraibuna", "Paraíso", "Paranapanema", "Paranapuã", "Parapuã", "Pardinho", "Pariquera-Açu", "Parisi", "Patrocínio Paulista", "Paulicéia", "Paulínia", "Paulistânia", "Paulo de Faria", "Pederneiras", "Pedra Bela", "Pedranópolis", "Pedregulho", "Pedreira", "Pedrinhas Paulista", "Pedro de Toledo", "Penápolis", "Pereira Barreto", "Pereiras", "Peruíbe", "Piacatu", "Piedade", "Pilar do Sul", "Pindamonhangaba", "Pindorama", "Pinhalzinho", "Piquerobi", "Piquete", "Piracaia", "Piracicaba", "Piraju", "Pirajuí", "Pirangi", "Pirapora do Bom Jesus", "Pirapozinho", "Pirassununga", "Piratininga", "Pitangueiras", "Planalto", "Platina", "Poá", "Poloni", "Pompéia", "Pongaí", "Pontal", "Pontalinda", "Pontes Gestal", "Populina", "Porangaba", "Porto Feliz", "Porto Ferreira", "Potim", "Potirendaba", "Pracinha", "Pradópolis", "Praia Grande", "Pratânia", "Presidente Alves", "Presidente Bernardes", "Presidente Epitácio", "Presidente Prudente", "Presidente Venceslau", "Promissão", "Quadra", "Quatá", "Queiroz", "Queluz", "Quintana", "Rafard", "Rancharia", "Redenção da Serra", "Regente Feijó", "Reginópolis", "Registro", "Restinga", "Ribeira", "Ribeirão Bonito", "Ribeirão Branco", "Ribeirão Corrente", "Ribeirão do Sul", "Ribeirão dos Índios", "Ribeirão Grande", "Ribeirão Pires", "Ribeirão Preto", "Rifaina", "Rincão", "Rinópolis", "Rio Claro", "Rio das Pedras", "Rio Grande da Serra", "Riolândia", "Riversul", "Rosana", "Roseira", "Rubiácea", "Rubinéia", "Sabino", "Sagres", "Sales", "Sales Oliveira", "Salesópolis", "Salmourão", "Saltinho", "Salto", "Salto de Pirapora", "Salto Grande", "Sandovalina", "Santa Adélia", "Santa Albertina", "Santa Bárbara d'Oeste", "Santa Branca", "Santa Clara d'Oeste", "Santa Cruz da Conceição", "Santa Cruz da Esperança", "Santa Cruz das Palmeiras", "Santa Cruz do Rio Pardo", "Santa Ernestina", "Santa Fé do Sul", "Santa Gertrudes", "Santa Isabel", "Santa Lúcia", "Santa Maria da Serra", "Santa Mercedes", "Santa Rita d'Oeste", "Santa Rita do Passa Quatro", "Santa Rosa de Viterbo", "Santa Salete", "Santana da Ponte Pensa", "Santana de Parnaíba", "Santo Anastácio", "Santo André", "Santo Antônio da Alegria", "Santo Antônio de Posse", "Santo Antônio do Aracanguá", "Santo Antônio do Jardim", "Santo Antônio do Pinhal", "Santo Expedito", "Santópolis do Aguapeí", "Santos", "São Bento do Sapucaí", "São Bernardo do Campo", "São Caetano do Sul", "São Carlos", "São Francisco", "São João da Boa Vista", "São João das Duas Pontes", "São João de Iracema", "São João do Pau d'Alho", "São Joaquim da Barra", "São José da Bela Vista", "São José do Barreiro", "São José do Rio Pardo", "São José do Rio Preto", "São José dos Campos", "São Lourenço da Serra", "São Luís do Paraitinga", "São Manuel", "São Miguel Arcanjo", "São Paulo", "São Pedro", "São Pedro do Turvo", "São Roque", "São Sebastião", "São Sebastião da Grama", "São Simão", "São Vicente", "Sarapuí", "Sarutaiá", "Sebastianópolis do Sul", "Serra Azul", "Serra Negra", "Serrana", "Sertãozinho", "Sete Barras", "Severínia", "Silveiras", "Socorro", "Sorocaba", "Sud Mennucci", "Sumaré", "Suzanápolis", "Suzano", "Tabapuã", "Tabatinga", "Taboão da Serra", "Taciba", "Taguaí", "Taiaçu", "Taiúva", "Tambaú", "Tanabi", "Tapiraí", "Tapiratiba", "Taquaral", "Taquaritinga", "Taquarituba", "Taquarivaí", "Tarabai", "Tarumã", "Tatuí", "Taubaté", "Tejupá", "Teodoro Sampaio", "Terra Roxa", "Tietê", "Timburi", "Torre de Pedra", "Torrinha", "Trabiju", "Tremembé", "Três Fronteiras", "Tuiuti", "Tupã", "Tupi Paulista", "Turiúba", "Turmalina", "Ubarana", "Ubatuba", "Ubirajara", "Uchoa", "União Paulista", "Urânia", "Uru", "Urupês", "Valentim Gentil", "Valinhos", "Valparaíso", "Vargem", "Vargem Grande do Sul", "Vargem Grande Paulista", "Várzea Paulista", "Vera Cruz", "Vinhedo", "Viradouro", "Vista Alegre do Alto", "Vitória Brasil", "Votorantim", "Votuporanga", "Zacarias"];
+      let citySuggest = { box: null, input: null, items: [], active: -1 };
+
+      function cityCandidates() {
+        const seen = new Set(); const out = [];
+        const push = (c) => { const n = String(c || '').trim(); const k = normalizeText(n); if (n && !seen.has(k)) { seen.add(k); out.push(n); } };
+        state.nfs.forEach(n => push(n.city));
+        state.cars.forEach(c => (c.cities || []).forEach(push));
+        SP_CITIES.forEach(push);
+        return out;
+      }
+
+      function hideCitySuggest() {
+        if (citySuggest.box) citySuggest.box.classList.add('hidden');
+        citySuggest.items = []; citySuggest.active = -1; citySuggest.input = null;
+      }
+
+      function showCitySuggest(input) {
+        if (!citySuggest.box) {
+          const box = document.createElement('div');
+          box.className = 'hidden fixed z-[2000] bg-white border border-slate-300 rounded-lg shadow-lg overflow-y-auto max-h-60 text-xs no-print';
+          box.addEventListener('mousedown', (e) => {
+            const it = e.target.closest('[data-city-pick]');
+            if (!it) return;
+            e.preventDefault();
+            pickCitySuggestion(Number(it.dataset.cityPick));
+          });
+          document.body.appendChild(box);
+          citySuggest.box = box;
+        }
+        const car = state.cars.find(c => c.id === input.dataset.cityInput);
+        const already = new Set(((car && car.cities) || []).map(normalizeText));
+        const q = normalizeText(input.value.split(',').pop());
+        citySuggest.input = input;
+        if (!q) { hideCitySuggest(); return; }
+        const starts = [], contains = [];
+        cityCandidates().forEach(c => {
+          const n = normalizeText(c);
+          if (already.has(n)) return;
+          if (n.startsWith(q)) starts.push(c);
+          else if (n.includes(q)) contains.push(c);
+        });
+        citySuggest.items = starts.concat(contains).slice(0, 10);
+        citySuggest.active = citySuggest.items.length ? 0 : -1;
+        if (!citySuggest.items.length) { citySuggest.box.classList.add('hidden'); return; }
+        renderCitySuggest();
+        const r = input.getBoundingClientRect();
+        const box = citySuggest.box;
+        box.style.left = r.left + 'px';
+        box.style.top = (r.bottom + 4) + 'px';
+        box.style.minWidth = Math.max(r.width, 200) + 'px';
+        box.classList.remove('hidden');
+      }
+
+      function renderCitySuggest() {
+        citySuggest.box.innerHTML = citySuggest.items.map((c, i) =>
+          `<div data-city-pick="${i}" class="px-3 py-1.5 cursor-pointer ${i === citySuggest.active ? 'bg-teal-600 text-white' : 'text-slate-700 hover:bg-teal-50'}">${escapeHtmlSafe(c)}</div>`
+        ).join('');
+      }
+
+      function pickCitySuggestion(i) {
+        const input = citySuggest.input;
+        const name = citySuggest.items[i];
+        if (!input || !name) return;
+        const parts = input.value.split(',');
+        parts[parts.length - 1] = name;
+        input.value = parts.map(t => t.trim()).filter(Boolean).join(', ');
+        const carId = input.dataset.cityInput;
+        hideCitySuggest();
+        addCityFromInput(carId);
+      }
+
+      document.getElementById('routes-container').addEventListener('input', (e) => {
+        if (e.target.dataset && e.target.dataset.cityInput) showCitySuggest(e.target);
+      });
+      document.getElementById('routes-container').addEventListener('focusout', (e) => {
+        if (e.target.dataset && e.target.dataset.cityInput) setTimeout(() => { if (citySuggest.input === e.target) hideCitySuggest(); }, 120);
+      });
+      window.addEventListener('scroll', hideCitySuggest, true);
+      window.addEventListener('resize', hideCitySuggest);
       document.getElementById('routes-container').addEventListener('keydown', (e) => {
-        if (e.key === 'Enter' && e.target.dataset && e.target.dataset.cityInput) {
+        if (!(e.target.dataset && e.target.dataset.cityInput)) return;
+        const open = citySuggest.input === e.target && citySuggest.items.length && !citySuggest.box.classList.contains('hidden');
+        if (open && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
           e.preventDefault();
+          const n = citySuggest.items.length;
+          citySuggest.active = (citySuggest.active + (e.key === 'ArrowDown' ? 1 : n - 1)) % n;
+          renderCitySuggest();
+          return;
+        }
+        if (open && e.key === 'Escape') { hideCitySuggest(); return; }
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          if (open && citySuggest.active >= 0) { pickCitySuggestion(citySuggest.active); return; }
+          hideCitySuggest();
           addCityFromInput(e.target.dataset.cityInput);
         }
       });
@@ -2447,7 +2542,7 @@
 
         if (action === 'add-car') { addCar(); return; }
 
-        if (action === 'add-city') { addCityFromInput(btn.dataset.carId); return; }
+        if (action === 'add-city') { hideCitySuggest(); addCityFromInput(btn.dataset.carId); return; }
 
         if (action === 'remove-city') {
           const car = state.cars.find(c => c.id === btn.dataset.carId);
