@@ -640,7 +640,7 @@
       //   versão nova o app guarda um backup completo ANTES de qualquer coisa.
       // * Nunca troque/apague as chaves do localStorage sem migrar os dados.
       // =====================================================================
-      const APP_VERSION = '2026.12.15-1';
+      const APP_VERSION = '2026.12.15-2';
       const APP_VERSION_KEY = 'roteirizador_app_version';
       const APP_KEY_PREFIXES = ['roteirizador_', 'sjrp-'];
       const BACKUP_EXCLUDE_FROM_FILE = ['roteirizador_gemini_key_v1'];
@@ -835,12 +835,22 @@
         alertsOnly: false
       };
 
+      // Campos dos dados salvos que esta versão não conhece: são mantidos
+      // e gravados de volta junto com o resto (nunca descartados).
+      const KNOWN_STATE_FIELDS = ['threshold', 'cars', 'nfs', 'updatedAt'];
+      let stateExtra = {};
+      function keepExtraFields(obj) {
+        if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return;
+        Object.keys(obj).forEach(k => { if (!KNOWN_STATE_FIELDS.includes(k)) stateExtra[k] = obj[k]; });
+      }
+
       function loadState() {
         let raw = null;
         try { raw = localStorage.getItem(STORAGE_KEY); } catch (e) {}
         if (!raw) return;
         try {
           const parsed = JSON.parse(raw);
+          keepExtraFields(parsed);
           if (Array.isArray(parsed.cars) && parsed.cars.length > 0) state.cars = parsed.cars;
           if (Array.isArray(parsed.nfs)) state.nfs = parsed.nfs;
           if (typeof parsed.threshold === 'number') state.threshold = parsed.threshold;
@@ -870,12 +880,7 @@
           }
         } catch (e) {}
         try {
-          localStorage.setItem(STORAGE_KEY, JSON.stringify({
-            threshold: state.threshold,
-            cars: state.cars,
-            nfs: state.nfs,
-            updatedAt: state.updatedAt
-          }));
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(cloudPayload()));
           saveErrorShown = false;
         } catch (e) {
           if (!saveErrorShown) {
@@ -3319,7 +3324,7 @@
       }
 
       function cloudPayload() {
-        return { threshold: state.threshold, cars: state.cars, nfs: state.nfs, updatedAt: state.updatedAt || 0 };
+        return Object.assign({}, stateExtra, { threshold: state.threshold, cars: state.cars, nfs: state.nfs, updatedAt: state.updatedAt || 0 });
       }
 
       async function cloudPush(silent) {
@@ -3369,6 +3374,7 @@
             }
           }
           if (localHasData) await saveSnapshot('Antes de baixar dados da nuvem');
+          keepExtraFields(d);
           if (Array.isArray(d.cars) && d.cars.length > 0) state.cars = d.cars;
           if (Array.isArray(d.nfs)) state.nfs = d.nfs;
           if (typeof d.threshold === 'number') state.threshold = d.threshold;
@@ -3639,6 +3645,7 @@
           try {
             const st = JSON.parse(e.newValue);
             if ((st.updatedAt || 0) >= (state.updatedAt || 0)) {
+              keepExtraFields(st);
               state.cars = Array.isArray(st.cars) && st.cars.length ? st.cars : state.cars;
               state.nfs = Array.isArray(st.nfs) ? st.nfs : state.nfs;
               if (typeof st.threshold === 'number') state.threshold = st.threshold;
