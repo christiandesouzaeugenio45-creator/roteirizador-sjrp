@@ -562,6 +562,26 @@
         </div>
       </div>
 
+      <!-- Ensinar o app -->
+      <div class="bg-white border border-slate-200 rounded-xl p-4 shadow-xs space-y-2 no-print">
+        <h2 class="text-sm font-bold text-slate-900 flex items-center gap-2">
+          <i data-lucide="graduation-cap" class="w-4 h-4 text-violet-600"></i>
+          Ensinar o app (só aprendizado)
+        </h2>
+        <p class="text-xs text-slate-500">
+          Mande aqui os XML de romaneios de dias anteriores (com MOTORISTA e Nº do romaneio), a planilha de transferências ou XML de NF-e.
+          <strong>As notas não entram na Separação do Dia</strong>: vão só para o Histórico e o app aprende quais clientes, CEPs e bairros
+          costumam sair juntos no mesmo carro e com qual motorista. A separação automática passa a usar esse costume.
+        </p>
+        <div id="learn-drop-zone" class="border-2 border-dashed border-violet-300 hover:border-violet-500 rounded-xl p-4 text-center text-xs text-slate-600 cursor-pointer bg-violet-50/40">
+          <i data-lucide="upload" class="w-4 h-4 inline-block mr-1 text-violet-600"></i>
+          Arraste aqui os arquivos para o app aprender (XML, planilha XML ou .zip) &mdash; ou clique para escolher.
+          <input id="learn-file-input" type="file" accept=".xml,.zip,.csv,.txt,.tsv,text/xml,application/xml,application/zip,application/x-zip-compressed,text/csv,text/plain" multiple class="hidden" />
+        </div>
+        <div id="learn-result" class="hidden border rounded-xl p-3 text-xs space-y-1"></div>
+        <div id="learn-stats" class="text-[11px] text-slate-600"></div>
+      </div>
+
       <!-- Backup -->
       <div class="space-y-2">
         <h2 class="text-sm font-bold text-slate-900 flex items-center gap-2 px-1">
@@ -640,7 +660,7 @@
       //   versão nova o app guarda um backup completo ANTES de qualquer coisa.
       // * Nunca troque/apague as chaves do localStorage sem migrar os dados.
       // =====================================================================
-      const APP_VERSION = '2026.12.15-5';
+      const APP_VERSION = '2026.12.15-6';
       const APP_VERSION_KEY = 'roteirizador_app_version';
       const APP_KEY_PREFIXES = ['roteirizador_', 'sjrp-'];
       const BACKUP_EXCLUDE_FROM_FILE = ['roteirizador_gemini_key_v1'];
@@ -1015,9 +1035,14 @@
         });
 
         const remaining = [];
+        const learn = (typeof getLearnIndex === 'function' && typeof history !== 'undefined') ? getLearnIndex() : null;
+        const useLearn = learn && learn.romaneios > 0;
+        const carKeys = {}; state.cars.forEach(c => { carKeys[c.id] = {}; });
+        const addCarKeys = (carId, nf) => { if (!useLearn || !carKeys[carId]) return; nfPlaceKeys(nf, learn).forEach(k => { carKeys[carId][k] = (carKeys[carId][k] || 0) + 1; }); };
         for (const nf of sorted) {
           if (nf.manualCarId && state.cars.some(c => c.id === nf.manualCarId)) {
             assignments[nf.id] = { carId: nf.manualCarId, reason: 'Definido manualmente' };
+            addCarKeys(nf.manualCarId, nf);
             carValueSum[nf.manualCarId] += Number(nf.value) || 0;
             carBoxSum[nf.manualCarId] += Number(nf.boxes) || 0;
             const ck = normalizeText(nf.client);
@@ -1038,6 +1063,7 @@
           if (cityMatches.length === 1) {
             const chosen = cityMatches[0];
             assignments[nf.id] = { carId: chosen.id, reason: `Cidade na rota: ${nf.city}` };
+            addCarKeys(chosen.id, nf);
             carValueSum[chosen.id] += Number(nf.value) || 0;
             carBoxSum[chosen.id] += Number(nf.boxes) || 0;
             const ck = normalizeText(nf.client);
@@ -1049,6 +1075,7 @@
 
         for (const { nf, candidates } of remaining) {
           const nfVal = Number(nf.value) || 0;
+          const nfKeys = useLearn ? nfPlaceKeys(nf, learn) : [];
           const zoneInfo = detectSJRPZone(nf.address);
           const clientKey = normalizeText(nf.client);
           const preferredClientCarId = clientKey ? clientCarMap[clientKey] : null;
@@ -1109,6 +1136,18 @@
               }
             }
 
+            if (useLearn && nfKeys.length) {
+              const aff = learnedAffinity(learn, nfKeys, carKeys[car.id] || {}, car);
+              if (aff.motHits > 0) {
+                score += Math.min(450, 150 * Math.log2(1 + aff.motHits));
+                reasonParts.push('Costume do motorista');
+              }
+              if (aff.together > 0) {
+                score += Math.min(350, 60 * Math.log2(1 + aff.together));
+                reasonParts.push('Costuma ir junto com as notas deste carro');
+              }
+            }
+
             score -= carBoxSum[car.id] * 0.2;
 
             if (score > bestScore) {
@@ -1122,6 +1161,7 @@
             assignments[nf.id] = { carId: bestCar.id, reason: bestReason };
             carValueSum[bestCar.id] += nfVal;
             carBoxSum[bestCar.id] += Number(nf.boxes) || 0;
+            addCarKeys(bestCar.id, nf);
             if (clientKey && !clientCarMap[clientKey]) clientCarMap[clientKey] = bestCar.id;
           } else {
             assignments[nf.id] = { carId: 'unassigned', reason: 'Sem carro disponível' };
@@ -1905,6 +1945,7 @@
           b.classList.toggle('nav-tab-active', b.dataset.view === view);
         });
         if (view === 'historico') renderHistory();
+        if (view === 'config' && typeof renderLearnStats === 'function') renderLearnStats();
         if (view === 'mapa') {
           if (sjrpMap) sjrpMap.invalidateSize();
           renderSJRPMap();
@@ -2512,12 +2553,8 @@
         });
       }
 
-      async function importFiles(fileList) {
-        const files = Array.from(fileList || []);
-        if (files.length === 0) return;
+      async function readImportEntries(files, problems) {
         const entries = [];
-        const problems = [];
-        showToast('Lendo ' + files.length + ' arquivo(s)...');
         for (const file of files) {
           try {
             const buffer = await file.arrayBuffer();
@@ -2538,6 +2575,15 @@
             problems.push(`${file.name}: erro ao ler o arquivo.`);
           }
         }
+        return entries;
+      }
+
+      async function importFiles(fileList) {
+        const files = Array.from(fileList || []);
+        if (files.length === 0) return;
+        const problems = [];
+        showToast('Lendo ' + files.length + ' arquivo(s)...');
+        const entries = await readImportEntries(files, problems);
         const parsed = parseImportEntries(entries);
         problems.push(...parsed.problems);
         // Planilha de romaneio (motorista + nº do romaneio na maioria das linhas): 1 carro por romaneio
@@ -2567,6 +2613,18 @@
         else if (skipped > 0 && !problems.length) showToast(`Todas as ${skipped} nota(s) já estavam na lista.`, 'warn');
         else showToast('Nenhuma nota importada. Veja o motivo na tela.', 'error');
       }
+
+      document.getElementById('learn-file-input').addEventListener('change', async (e) => {
+        await learnFromFiles(e.target.files);
+        e.target.value = '';
+      });
+      (function setupLearnDrop() {
+        const zone = document.getElementById('learn-drop-zone');
+        zone.addEventListener('click', (e) => { if (e.target.id !== 'learn-file-input') document.getElementById('learn-file-input').click(); });
+        zone.addEventListener('dragover', (e) => { e.preventDefault(); zone.classList.add('border-violet-500'); });
+        zone.addEventListener('dragleave', () => zone.classList.remove('border-violet-500'));
+        zone.addEventListener('drop', async (e) => { e.preventDefault(); zone.classList.remove('border-violet-500'); await learnFromFiles(e.dataTransfer.files); });
+      })();
 
       document.getElementById('csv-file-input').addEventListener('change', async (e) => {
         await importFiles(e.target.files);
@@ -3386,6 +3444,7 @@
       }
 
       function saveHistory() {
+        learnIndex = null;
         try {
           localStorage.setItem(HISTORY_STORAGE, JSON.stringify(history));
         } catch (e) {
@@ -3423,6 +3482,7 @@
             ultimaVez: silent && old ? old.ultimaVez : (old && old.ultimaVez && old.ultimaVez > now ? old.ultimaVez : now),
             vezes: (old ? old.vezes || 1 : 0) + (silent && old ? 0 : 1)
           });
+          if (item.carro) rec.carro = item.carro;
           // Não perde os detalhes do XML se depois a mesma nota vier por foto/manual
           if (item.details) rec.details = item.details;
           else if (old && old.details) rec.details = old.details;
@@ -3432,6 +3492,115 @@
           changed = true;
         });
         if (changed) saveHistory();
+      }
+
+      // ---------- Aprendizado a partir do Histórico ----------
+      // Usa só notas que saíram num romaneio com motorista (dado real de carro).
+      let learnIndex = null;
+      function placeKeysFrom(client, doc, cep, bairro, city) {
+        const keys = [];
+        const c = normalizeText(client).replace(/[^a-z0-9 ]/g, '').replace(/\s+/g, ' ').trim();
+        if (c) keys.push('cli:' + c.slice(0, 30));
+        const d = String(doc || '').replace(/\D/g, '');
+        if (d.length >= 11) keys.push('doc:' + d);
+        const z = String(cep || '').replace(/\D/g, '');
+        if (z.length === 8) keys.push('cep:' + z);
+        const b = normalizeText(bairro);
+        if (b) keys.push('bai:' + b + '|' + canonicalCity(city));
+        return keys;
+      }
+      function recPlaceKeys(r) {
+        const d = r.details || {}, en = d.endereco || {}, de = d.destinatario || {};
+        const cep = en.cep || ((String(r.address || '').match(/CEP\s*(\d{5}-?\d{3})/i) || [])[1] || '');
+        return placeKeysFrom(r.client, de.documento, cep, en.bairro, en.cidade || r.city);
+      }
+      function getLearnIndex() {
+        const sig = Object.keys(history).length;
+        if (learnIndex && learnIndex.sig === sig) return learnIndex;
+        const groups = {};
+        const byNF = {};
+        for (const k in history) {
+          const r = history[k];
+          const nk = normalizeNFKey(r.nf); if (nk) byNF[nk] = r;
+          const t = (r.details || {}).transferencia || {};
+          if (!t.romaneio || !t.motorista || /^ajuste manual$/i.test(String(t.motorista).trim())) continue;
+          (groups[t.romaneio] = groups[t.romaneio] || { mot: normalizeText(t.motorista), recs: [] }).recs.push(r);
+        }
+        const co = {}, mot = {};
+        let notas = 0; const mots = new Set();
+        Object.values(groups).forEach(g => {
+          const keys = new Set();
+          g.recs.forEach(r => { notas++; recPlaceKeys(r).forEach(k => keys.add(k)); });
+          mots.add(g.mot);
+          const arr = [...keys];
+          arr.forEach(k => {
+            (mot[k] = mot[k] || {})[g.mot] = (mot[k][g.mot] || 0) + 1;
+            const m = co[k] = co[k] || {};
+            arr.forEach(o => { if (o !== k) m[o] = (m[o] || 0) + 1; });
+          });
+        });
+        learnIndex = { sig, co, mot, byNF, romaneios: Object.keys(groups).length, notas, motoristas: mots.size };
+        return learnIndex;
+      }
+      function nfPlaceKeys(nf, idx) {
+        const r = idx.byNF[normalizeNFKey(nf.nf)];
+        if (r) return recPlaceKeys(Object.assign({}, r, { client: r.client || nf.client }));
+        const cep = (String(nf.address || '').match(/CEP\s*(\d{5}-?\d{3})/i) || [])[1] || '';
+        return placeKeysFrom(nf.client, '', cep, '', nf.city);
+      }
+      // Pontos de "costume" de mandar esta nota neste carro
+      function learnedAffinity(idx, nfKeys, carKeyCounts, car) {
+        let together = 0;
+        nfKeys.forEach(k => { const m = idx.co[k]; if (!m) return; for (const o in carKeyCounts) if (m[o]) together += m[o] * carKeyCounts[o]; });
+        let motHits = 0;
+        const cm = normalizeText(car.motorista || '');
+        if (cm) nfKeys.forEach(k => { const m = idx.mot[k]; if (m && m[cm]) motHits += m[cm]; });
+        return { together, motHits };
+      }
+
+      function renderLearnStats() {
+        const el = document.getElementById('learn-stats');
+        if (!el) return;
+        const idx = getLearnIndex();
+        el.innerHTML = idx.romaneios
+          ? `O app já aprendeu com <strong>${idx.romaneios}</strong> romaneio(s), <strong>${idx.notas}</strong> nota(s) e <strong>${idx.motoristas}</strong> motorista(s).`
+          : 'O app ainda não aprendeu com nenhum romaneio. Mande os XML de romaneio (com motorista) dos dias anteriores.';
+      }
+
+      async function learnFromFiles(fileList) {
+        const files = Array.from(fileList || []);
+        if (!files.length) return;
+        const box = document.getElementById('learn-result');
+        showToast('Lendo ' + files.length + ' arquivo(s) para aprender...');
+        const problems = [];
+        const entries = await readImportEntries(files, problems);
+        const parsed = parseImportEntries(entries);
+        problems.push(...parsed.problems);
+        const notes = parsed.notes;
+        const before = getLearnIndex();
+        const beforeRom = before.romaneios, beforeHist = Object.keys(history).length;
+        notes.forEach(n => {
+          if (n._motorista) {
+            const parts = prettyPersonName(n._motorista).split(' ').filter(Boolean);
+            n.carro = parts.length > 1 ? parts[0] + ' ' + parts[parts.length - 1] : parts[0];
+          }
+        });
+        if (notes.length) recordHistory(notes); // só Histórico: a Separação do Dia não é tocada
+        if (typeof renderHistory === 'function') renderHistory();
+        const after = getLearnIndex();
+        const comRom = notes.filter(n => n._romaneio).length;
+        box.className = 'border rounded-xl p-3 text-xs space-y-1 ' + (notes.length ? 'border-violet-200 bg-violet-50/60' : 'border-rose-200 bg-rose-50/60');
+        box.innerHTML = (notes.length
+          ? `<div class="font-semibold text-violet-900">${notes.length} nota(s) lida(s) &bull; ${Object.keys(history).length - beforeHist} nova(s) no Histórico &bull; ${after.romaneios - beforeRom} romaneio(s) novo(s) aprendido(s).</div>` +
+            (comRom ? '' : '<div class="text-slate-600">Estes arquivos não têm motorista/romaneio: as notas foram guardadas no Histórico (endereços), mas para aprender os carros mande os XML de romaneio.</div>') +
+            '<div class="text-slate-600">Nada foi colocado na Separação do Dia.</div>'
+          : '<div class="font-semibold text-rose-800">Nenhuma nota encontrada nestes arquivos.</div>') +
+          (problems.length ? '<ul class="list-disc pl-4 text-rose-700">' + problems.map(p => `<li>${escapeHtmlSafe(p)}</li>`).join('') + '</ul>' : '');
+        box.classList.remove('hidden');
+        renderLearnStats();
+        // Recalcula a separação de hoje com o que foi aprendido (sem mudar as notas do dia)
+        renderAll();
+        showToast(notes.length ? 'Aprendizado atualizado!' : 'Nenhuma nota encontrada.', notes.length ? undefined : 'error');
       }
 
       function updateHistoryCars() {
