@@ -294,7 +294,7 @@
             </button>
             <label class="inline-flex items-center gap-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-medium px-3 py-1.5 rounded-lg cursor-pointer transition">
               <i data-lucide="file-spreadsheet" class="w-3.5 h-3.5"></i>
-              <span>Importar XML (NF-e) ou CSV</span>
+              <span>Importar XML (NF-e), planilha ou CSV</span>
               <input id="csv-file-input" type="file" accept=".xml,.zip,.csv,.txt,.tsv,text/xml,application/xml,application/zip,application/x-zip-compressed,text/csv,text/plain" multiple class="hidden" />
             </label>
             <button id="btn-clear-nfs" type="button"
@@ -640,7 +640,7 @@
       //   versão nova o app guarda um backup completo ANTES de qualquer coisa.
       // * Nunca troque/apague as chaves do localStorage sem migrar os dados.
       // =====================================================================
-      const APP_VERSION = '2026.12.15-3';
+      const APP_VERSION = '2026.12.15-4';
       const APP_VERSION_KEY = 'roteirizador_app_version';
       const APP_KEY_PREFIXES = ['roteirizador_', 'sjrp-'];
       const BACKUP_EXCLUDE_FROM_FILE = ['roteirizador_gemini_key_v1'];
@@ -1152,7 +1152,7 @@
           if (key) existingKeys.add(key);
           toAdd.push(item);
         }
-        toAdd.forEach(item => { delete item.details; });
+        toAdd.forEach(item => { delete item.details; delete item.quando; delete item._dia; });
         if (toAdd.length > 0) {
           state.nfs = [...toAdd, ...state.nfs];
         }
@@ -2222,6 +2222,118 @@
 
       function isZipName(name) { return /\.zip$/i.test(name || ''); }
 
+      // ---------- Planilha do Excel salva como XML (Planilha XML 2003) ----------
+      // Ex.: relatório das transferências (CAJ / DF / LKR / MESA) com NF, destinatário,
+      // endereço, volumes, valor, chave e "ARQUIVO DE ORIGEM" (que traz o dia da operação).
+      function isSpreadsheetXml(text) {
+        return /urn:schemas-microsoft-com:office:spreadsheet/i.test(text.slice(0, 3000)) && /<(?:\w+:)?Workbook[\s>]/i.test(text.slice(0, 3000));
+      }
+
+      function spreadsheetRows(text) {
+        const doc = new DOMParser().parseFromString(text, 'application/xml');
+        if (doc.getElementsByTagName('parsererror').length) return null;
+        const NS = 'urn:schemas-microsoft-com:office:spreadsheet';
+        const rows = [];
+        const ws = doc.getElementsByTagNameNS(NS, 'Worksheet');
+        const sheets = ws.length ? Array.from(ws) : [doc.documentElement];
+        sheets.forEach(sheet => {
+          Array.from(sheet.getElementsByTagNameNS(NS, 'Row')).forEach(r => {
+            const vals = [];
+            Array.from(r.getElementsByTagNameNS(NS, 'Cell')).forEach(c => {
+              const idx = Number(c.getAttributeNS(NS, 'Index') || c.getAttribute('ss:Index') || 0);
+              while (idx && vals.length < idx - 1) vals.push('');
+              const d = c.getElementsByTagNameNS(NS, 'Data')[0];
+              vals.push(d ? (d.textContent || '').trim() : '');
+            });
+            rows.push(vals);
+          });
+        });
+        return rows;
+      }
+
+      function prettyCityName(raw) {
+        const n = normalizeText(raw);
+        if (!n) return '';
+        const hit = (typeof SP_CITIES !== 'undefined') && SP_CITIES.find(c => normalizeText(c) === n);
+        if (hit) return hit;
+        return String(raw).toLowerCase().replace(/(^|\s)\S/g, m => m.toUpperCase()).replace(/\b(Da|De|Do|Das|Dos|E)\b/g, w => w.toLowerCase());
+      }
+
+      function transferInfoFromFile(fileName, chave) {
+        const f = String(fileName || '');
+        const base = f.split('/').pop().replace(/\.xml$/i, '');
+        const up = normalizeText(f).toUpperCase();
+        let transf = /\bLKR\b/.test(up) ? 'LKR' : /\bDF\b/.test(up) ? 'DF' : /\bMESA\b/.test(up) ? 'MESA' : /\bCAJ\b/.test(up) ? 'CAJ' : '';
+        let dia = '';
+        const m = f.match(/(\d{2})-(\d{2})/);
+        if (m) {
+          const dd = m[1], mm = m[2];
+          let yy = /^\d{44}$/.test(chave || '') ? 2000 + Number(chave.slice(2, 4)) : new Date().getFullYear();
+          const emisMes = /^\d{44}$/.test(chave || '') ? Number(chave.slice(4, 6)) : 0;
+          if (emisMes && Number(mm) < emisMes - 6) yy += 1; // emitida em dezembro, saiu em janeiro
+          if (Number(dd) >= 1 && Number(dd) <= 31 && Number(mm) >= 1 && Number(mm) <= 12) dia = `${yy}-${mm}-${dd}`;
+        }
+        return { transf, dia, base };
+      }
+
+      function parseSpreadsheetXml(text) {
+        const rows = spreadsheetRows(text);
+        if (!rows || rows.length < 2) return [];
+        const hIdx = rows.findIndex(r => r.some(v => /^n(u|ú)mero\s*nf$|^nf$/i.test(normalizeText(v))));
+        if (hIdx < 0) return [];
+        const head = rows[hIdx].map(v => normalizeText(v).replace(/[^a-z0-9/ ]/g, '').trim());
+        const col = (...names) => { for (const n of names) { const i = head.indexOf(n); if (i >= 0) return i; } return -1; };
+        const C = {
+          nf: col('numero nf', 'nf', 'nota', 'numero da nf'),
+          client: col('destinatario', 'cliente', 'nome destinatario'),
+          doc: col('cnpj/cpf destinatario', 'cnpj destinatario', 'cnpj/cpf', 'cnpj'),
+          cep: col('cep'), rua: col('endereco'), num: col('numero'), bairro: col('bairro'),
+          city: col('cidade destino', 'cidade', 'municipio'), uf: col('uf'),
+          boxes: col('volumes', 'volume', 'caixas'), peso: col('peso'),
+          value: col('valor nf ind', 'valor nf', 'valor', 'valor total'), prod: col('valor produtos'),
+          chave: col('chave nfe', 'chave', 'chave de acesso'), arq: col('arquivo de origem'),
+          remet: col('remetente'), emis: col('data emissao nf'), mot: col('motorista'), rom: col('numero romaneio')
+        };
+        if (C.nf < 0) return [];
+        const g = (r, i) => (i >= 0 && i < r.length ? String(r[i] || '').trim() : '');
+        const out = [];
+        rows.slice(hIdx + 1).forEach((r, k) => {
+          const nf = g(r, C.nf).replace(/^0+(?=\d)/, '');
+          if (!nf) return;
+          const chave = g(r, C.chave).replace(/\D/g, '');
+          const cepRaw = g(r, C.cep).replace(/\D/g, '');
+          const cep = cepRaw.length === 8 ? cepRaw.slice(0, 5) + '-' + cepRaw.slice(5) : cepRaw;
+          const num = g(r, C.num);
+          const numOk = num && !/^(-|0+|s\/?n)$/i.test(num);
+          const rua = g(r, C.rua);
+          const bairro = g(r, C.bairro);
+          const address = [rua + (numOk ? ', ' + num : ''), bairro, cep ? 'CEP ' + cep : ''].filter(Boolean).join(' - ');
+          const info = transferInfoFromFile(g(r, C.arq), chave);
+          const dataBR = info.dia ? info.dia.split('-').reverse().join('/') : '';
+          const origem = 'Planilha' + (info.transf ? ' • Transferência ' + info.transf : '') + (dataBR ? ' • ' + dataBR : '');
+          out.push({
+            id: 'nf_' + Date.now() + '_pl' + k + '_' + Math.random().toString(36).slice(2, 6),
+            nf, client: g(r, C.client), address, city: prettyCityName(g(r, C.city)),
+            boxes: Math.max(1, Math.round(parseNumberBR(g(r, C.boxes)) || 1)),
+            value: parseNumberBR(g(r, C.value)) || parseNumberBR(g(r, C.prod)),
+            manualCarId: null, origem,
+            quando: info.dia ? info.dia + 'T12:00:00' : undefined,
+            _dia: info.dia || '',
+            details: {
+              chave: chave.length === 44 ? chave : undefined,
+              emissao: g(r, C.emis) || undefined,
+              destinatario: { nome: g(r, C.client), documento: g(r, C.doc) },
+              endereco: { logradouro: rua, numero: numOk ? num : '', bairro, cidade: g(r, C.city), uf: g(r, C.uf), cep },
+              valores: { nota: parseNumberBR(g(r, C.value)), produtos: parseNumberBR(g(r, C.prod)) },
+              transporte: { pesoBruto: g(r, C.peso) },
+              emitente: { nome: g(r, C.remet) },
+              transferencia: { tipo: info.transf, dia: info.dia, arquivo: g(r, C.arq), motorista: g(r, C.mot), romaneio: g(r, C.rom) }
+            }
+          });
+        });
+        return out;
+      }
+
       // Processa uma lista de { name, buffer } e devolve notas + problemas
       function parseImportEntries(entries) {
         const notes = [];
@@ -2229,6 +2341,12 @@
         entries.forEach(({ name, buffer }) => {
           const text = decodeXmlBytes(buffer);
           const looksXml = /\.xml$/i.test(name) || cleanXmlText(text).trim().startsWith('<');
+          if (looksXml && isSpreadsheetXml(text)) {
+            const list = parseSpreadsheetXml(text);
+            if (list.length) notes.push(...list);
+            else problems.push(`${name}: é uma planilha do Excel, mas não achei a coluna da NF (ex.: "NÚMERO NF").`);
+            return;
+          }
           if (looksXml) {
             if (/<(?:\w+:)?infCte[\s>]/i.test(text) && !/<(?:\w+:)?infNFe[\s>]/i.test(text)) {
               problems.push(`${name}: é um CT-e (conhecimento de transporte), não uma NF-e.`);
@@ -2281,6 +2399,55 @@
         if (go) go.addEventListener('click', () => switchTab('rotas'));
       }
 
+      function showSpreadsheetChooser(sheet, problems) {
+        const box = document.getElementById('xml-import-result');
+        const byDay = {};
+        sheet.forEach(n => { (byDay[n._dia] = byDay[n._dia] || []).push(n); });
+        const dayKeys = Object.keys(byDay).sort().reverse();
+        const label = d => d ? d.split('-').reverse().join('/') : 'sem data';
+        const datedKeys = dayKeys.filter(Boolean);
+        const range = datedKeys.length ? `de ${label(datedKeys[datedKeys.length - 1])} a ${label(datedKeys[0])}` : '';
+        const tr = {};
+        sheet.forEach(n => { const t = (n.details.transferencia || {}).tipo || 'outros'; tr[t] = (tr[t] || 0) + 1; });
+        box.className = 'mb-3 border rounded-xl p-3 text-xs space-y-2 border-sky-200 bg-sky-50/60';
+        box.innerHTML = `
+          <div class="font-semibold text-sky-900">Planilha de transferências: ${sheet.length} nota(s) de ${datedKeys.length} dia(s) ${range}</div>
+          <div class="text-slate-600">${Object.entries(tr).map(([k, v]) => `${escapeHtmlSafe(k)}: ${v}`).join(' &bull; ')}</div>
+          <div class="flex flex-wrap items-center gap-2">
+            <button type="button" id="btn-sheet-history" class="bg-teal-600 hover:bg-teal-700 text-white font-semibold px-3 py-1.5 rounded-lg cursor-pointer">Guardar tudo no Histórico</button>
+            <span class="text-slate-500">ou usar como notas de hoje só as do dia</span>
+            <select id="sheet-day" class="border border-slate-300 rounded-lg px-2 py-1 bg-white">
+              ${dayKeys.map(d => `<option value="${d}">${label(d)} (${byDay[d].length})</option>`).join('')}
+            </select>
+            <button type="button" id="btn-sheet-day" class="bg-white hover:bg-teal-50 border border-teal-300 text-teal-800 font-semibold px-3 py-1.5 rounded-lg cursor-pointer">Usar este dia</button>
+          </div>
+          <div class="text-slate-500">"Guardar tudo no Histórico" não mexe na separação de hoje: as notas ficam na aba Histórico de Notas, com o dia da saída, e o Bipe passa a reconhecê-las.</div>
+          ${problems.length ? '<ul class="list-disc pl-4 text-rose-700">' + problems.map(p => `<li>${escapeHtmlSafe(p)}</li>`).join('') + '</ul>' : ''}`;
+        box.classList.remove('hidden');
+        document.getElementById('btn-sheet-history').addEventListener('click', () => {
+          const before = Object.keys(history).length;
+          recordHistory(sheet);
+          if (typeof renderHistory === 'function') renderHistory();
+          const novas = Object.keys(history).length - before;
+          box.className = 'mb-3 border rounded-xl p-3 text-xs space-y-2 border-emerald-200 bg-emerald-50/60';
+          box.innerHTML = `<div class="font-semibold text-emerald-800">${sheet.length} linha(s) guardada(s) no Histórico &bull; ${novas} nota(s) nova(s)${sheet.length - novas > 0 ? `, ${sheet.length - novas} já estava(m) lá (só atualizadas)` : ''}.</div>
+            <button type="button" id="btn-go-hist" class="bg-teal-600 hover:bg-teal-700 text-white font-semibold px-3 py-1.5 rounded-lg cursor-pointer">Ver Histórico de Notas</button>`;
+          const go = document.getElementById('btn-go-hist');
+          if (go) go.addEventListener('click', () => switchTab('historico'));
+          showToast(`${sheet.length} nota(s) guardada(s) no Histórico!`);
+        });
+        document.getElementById('btn-sheet-day').addEventListener('click', () => {
+          const d = document.getElementById('sheet-day').value;
+          const list = byDay[d] || [];
+          const before = new Set(state.nfs.map(n => n.id));
+          const { added, skipped } = addUniqueNFs(list);
+          saveState();
+          renderAll();
+          showImportResult(state.nfs.filter(n => !before.has(n.id)), skipped, problems);
+          if (added > 0) showToast(`${added} nota(s) do dia ${label(d)} importada(s) e separada(s)!`);
+        });
+      }
+
       async function importFiles(fileList) {
         const files = Array.from(fileList || []);
         if (files.length === 0) return;
@@ -2309,6 +2476,15 @@
         }
         const parsed = parseImportEntries(entries);
         problems.push(...parsed.problems);
+        // Planilha com notas de vários dias: pergunta o que fazer antes de mexer na separação de hoje
+        const days = new Set(parsed.notes.filter(n => n._dia !== undefined).map(n => n._dia));
+        if (days.size > 1) {
+          const others = parsed.notes.filter(n => n._dia === undefined);
+          const sheet = parsed.notes.filter(n => n._dia !== undefined);
+          if (others.length) { addUniqueNFs(others); saveState(); renderAll(); }
+          showSpreadsheetChooser(sheet, problems);
+          return;
+        }
         const before = new Set(state.nfs.map(n => n.id));
         const { added, skipped } = addUniqueNFs(parsed.notes);
         saveState();
@@ -3154,7 +3330,7 @@
       }
 
       function recordHistory(items, silent) {
-        const now = new Date().toISOString();
+        const nowIso = new Date().toISOString();
         let changed = false;
         items.forEach(item => {
           if (!item || (!item.nf && !item.client)) return;
@@ -3162,13 +3338,17 @@
           // Se a mesma NF já existe com outra chave, usa a existente
           if (!history[key]) key = findHistoryKeyByNF(item.nf) || key;
           const old = history[key];
+          // A mesma saída (mesmo dia da planilha) importada de novo: não conta outra vez
+          if (item.quando && old && (old.ultimaVez === item.quando || old.primeiraVez === item.quando)) return;
+          // Data real da saída (planilha de transferências); sem ela, agora
+          const now = item.quando || nowIso;
           const rec = Object.assign({}, old || {}, {
             key,
             nf: item.nf, client: item.client, address: item.address, city: item.city,
             boxes: item.boxes, value: item.value,
             origem: item.origem || (old && old.origem) || 'Planilha / colado',
-            primeiraVez: (old && old.primeiraVez) || now,
-            ultimaVez: silent && old ? old.ultimaVez : now,
+            primeiraVez: (old && old.primeiraVez && old.primeiraVez < now) ? old.primeiraVez : ((old && old.primeiraVez && !item.quando) ? old.primeiraVez : now),
+            ultimaVez: silent && old ? old.ultimaVez : (old && old.ultimaVez && old.ultimaVez > now ? old.ultimaVez : now),
             vezes: (old ? old.vezes || 1 : 0) + (silent && old ? 0 : 1)
           });
           // Não perde os detalhes do XML se depois a mesma nota vier por foto/manual
