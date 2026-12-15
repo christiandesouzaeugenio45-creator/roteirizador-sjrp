@@ -640,7 +640,7 @@
       //   versão nova o app guarda um backup completo ANTES de qualquer coisa.
       // * Nunca troque/apague as chaves do localStorage sem migrar os dados.
       // =====================================================================
-      const APP_VERSION = '2026.12.15-4';
+      const APP_VERSION = '2026.12.15-5';
       const APP_VERSION_KEY = 'roteirizador_app_version';
       const APP_KEY_PREFIXES = ['roteirizador_', 'sjrp-'];
       const BACKUP_EXCLUDE_FROM_FILE = ['roteirizador_gemini_key_v1'];
@@ -1152,7 +1152,7 @@
           if (key) existingKeys.add(key);
           toAdd.push(item);
         }
-        toAdd.forEach(item => { delete item.details; delete item.quando; delete item._dia; });
+        toAdd.forEach(item => { delete item.details; delete item.quando; delete item._dia; delete item._romaneio; delete item._motorista; });
         if (toAdd.length > 0) {
           state.nfs = [...toAdd, ...state.nfs];
         }
@@ -2276,6 +2276,57 @@
         return { transf, dia, base };
       }
 
+      function formatRomaneio(r) {
+        const d = String(r || '').replace(/\D/g, '');
+        return d.length === 13 ? `${d.slice(0, 3)}.${d.slice(3, 6)}.${d.slice(6)}` : d;
+      }
+      function prettyPersonName(raw) {
+        return String(raw || '').toLowerCase().replace(/(^|\s)\S/g, m => m.toUpperCase()).replace(/\b(Da|De|Do|Das|Dos|E)\b/g, w => w.toLowerCase());
+      }
+
+      // Planilha de romaneio (relatório com MOTORISTA e NÚMERO ROMANEIO): cada romaneio vira
+      // um carro de hoje e as notas já entram presas nele.
+      function importRomaneios(sheet, problems) {
+        const groups = {};
+        sheet.forEach(n => { const k = n._romaneio || ''; (groups[k] = groups[k] || []).push(n); });
+        const loose = groups[''] || []; delete groups[''];
+        const isPristine = (c) => /^Carro \d+$/.test(c.name || '') && !(c.cities || []).length && !c.motorista &&
+          !state.nfs.some(n => n.manualCarId === c.id) && !state.nfs.some(n => (state.assignments[n.id] || {}).carId === c.id);
+        const summary = [];
+        let addedTotal = 0, skippedTotal = 0;
+        const before = new Set(state.nfs.map(n => n.id));
+        Object.keys(groups).forEach(rom => {
+          const list = groups[rom];
+          const mot = list[0]._motorista;
+          const parts = prettyPersonName(mot).split(' ').filter(Boolean);
+          const carName = parts.length > 1 ? parts[0] + ' ' + parts[parts.length - 1] : (parts[0] || 'Romaneio ' + formatRomaneio(rom));
+          let car = state.cars.find(c => c.romaneio === rom) ||
+                    state.cars.find(c => c.motorista && normalizeText(c.motorista) === normalizeText(mot)) ||
+                    state.cars.find(isPristine);
+          if (!car) { car = createDefaultCar(state.cars.length); state.cars.push(car); }
+          if (/^Carro \d+$/.test(car.name || '') || !car.motorista) car.name = carName;
+          car.motorista = mot;
+          car.romaneio = rom;
+          if (!Array.isArray(car.cities)) car.cities = [];
+          list.forEach(n => { if (n.city && !car.cities.some(c => normalizeText(c) === normalizeText(n.city))) car.cities.push(n.city); });
+          // Notas que já estavam na lista de hoje também vão para este carro
+          const byKey = {};
+          state.nfs.forEach(n => { const k = normalizeNFKey(n.nf); if (k) byKey[k] = n; });
+          list.forEach(n => { n.manualCarId = car.id; const ex = byKey[normalizeNFKey(n.nf)]; if (ex) ex.manualCarId = car.id; });
+          list.forEach(n => { delete n.quando; });
+          const { added, skipped } = addUniqueNFs(list);
+          addedTotal += added; skippedTotal += skipped;
+          summary.push(`${car.name}: ${list.length} nota(s) (romaneio ${formatRomaneio(rom)})`);
+        });
+        if (loose.length) { const r = addUniqueNFs(loose); addedTotal += r.added; skippedTotal += r.skipped; }
+        saveState();
+        renderAll();
+        showImportResult(state.nfs.filter(n => !before.has(n.id)), skippedTotal, problems);
+        const box = document.getElementById('xml-import-result');
+        if (box) box.insertAdjacentHTML('afterbegin', `<div class="font-semibold text-teal-800">Romaneio lido: ${summary.map(escapeHtmlSafe).join(' &bull; ')}${skippedTotal ? ' (as que já estavam na lista foram movidas para o carro)' : ''}</div>`);
+        showToast(summary.length === 1 ? `Romaneio importado: ${summary[0]}` : `${summary.length} romaneios importados (1 carro para cada)`);
+      }
+
       function parseSpreadsheetXml(text) {
         const rows = spreadsheetRows(text);
         if (!rows || rows.length < 2) return [];
@@ -2292,7 +2343,8 @@
           boxes: col('volumes', 'volume', 'caixas'), peso: col('peso'),
           value: col('valor nf ind', 'valor nf', 'valor', 'valor total'), prod: col('valor produtos'),
           chave: col('chave nfe', 'chave', 'chave de acesso'), arq: col('arquivo de origem'),
-          remet: col('remetente'), emis: col('data emissao nf'), mot: col('motorista'), rom: col('numero romaneio')
+          remet: col('remetente'), emis: col('data emissao nf'), mot: col('motorista'), rom: col('numero romaneio'),
+          exp: col('data expedicao')
         };
         if (C.nf < 0) return [];
         const g = (r, i) => (i >= 0 && i < r.length ? String(r[i] || '').trim() : '');
@@ -2304,13 +2356,23 @@
           const cepRaw = g(r, C.cep).replace(/\D/g, '');
           const cep = cepRaw.length === 8 ? cepRaw.slice(0, 5) + '-' + cepRaw.slice(5) : cepRaw;
           const num = g(r, C.num);
-          const numOk = num && !/^(-|0+|s\/?n)$/i.test(num);
           const rua = g(r, C.rua);
+          const numDigits = num.replace(/\D/g, '');
+          const numOk = num && !/^(-|0+|s\/?n)$/i.test(num) && !(numDigits && new RegExp('\\b' + numDigits + '\\b').test(rua.replace(/\./g, '')));
           const bairro = g(r, C.bairro);
           const address = [rua + (numOk ? ', ' + num : ''), bairro, cep ? 'CEP ' + cep : ''].filter(Boolean).join(' - ');
           const info = transferInfoFromFile(g(r, C.arq), chave);
+          if (!info.dia) { const em = g(r, C.exp).match(/^(\d{4})-(\d{2})-(\d{2})/); if (em) info.dia = `${em[1]}-${em[2]}-${em[3]}`; }
+          if (!info.transf) {
+            const rem = normalizeText(g(r, C.remet)).toUpperCase();
+            info.transf = /CAJAMAR/.test(rem) ? 'CAJ' : /\bDF\b|LAGO SUL/.test(rem) ? 'DF' : '';
+          }
           const dataBR = info.dia ? info.dia.split('-').reverse().join('/') : '';
-          const origem = 'Planilha' + (info.transf ? ' • Transferência ' + info.transf : '') + (dataBR ? ' • ' + dataBR : '');
+          const rom = g(r, C.rom).replace(/\D/g, '');
+          const mot = g(r, C.mot).replace(/\s+/g, ' ').trim();
+          const motOk = mot && !/^AJUSTE MANUAL$/i.test(mot);
+          const origem = (rom && motOk ? 'Romaneio ' + formatRomaneio(rom) + ' • ' + prettyPersonName(mot)
+                         : 'Planilha' + (info.transf ? ' • Transferência ' + info.transf : '')) + (dataBR ? ' • ' + dataBR : '');
           out.push({
             id: 'nf_' + Date.now() + '_pl' + k + '_' + Math.random().toString(36).slice(2, 6),
             nf, client: g(r, C.client), address, city: prettyCityName(g(r, C.city)),
@@ -2319,6 +2381,8 @@
             manualCarId: null, origem,
             quando: info.dia ? info.dia + 'T12:00:00' : undefined,
             _dia: info.dia || '',
+            _romaneio: rom && motOk ? rom : '',
+            _motorista: rom && motOk ? mot : '',
             details: {
               chave: chave.length === 44 ? chave : undefined,
               emissao: g(r, C.emis) || undefined,
@@ -2476,6 +2540,14 @@
         }
         const parsed = parseImportEntries(entries);
         problems.push(...parsed.problems);
+        // Planilha de romaneio (motorista + nº do romaneio na maioria das linhas): 1 carro por romaneio
+        const sheetAll = parsed.notes.filter(n => n._dia !== undefined);
+        if (sheetAll.length && sheetAll.filter(n => n._romaneio).length >= sheetAll.length / 2) {
+          const others = parsed.notes.filter(n => n._dia === undefined);
+          if (others.length) addUniqueNFs(others);
+          importRomaneios(sheetAll, problems);
+          return;
+        }
         // Planilha com notas de vários dias: pergunta o que fazer antes de mexer na separação de hoje
         const days = new Set(parsed.notes.filter(n => n._dia !== undefined).map(n => n._dia));
         if (days.size > 1) {
