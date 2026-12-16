@@ -130,3 +130,30 @@ revoke select, insert, update, delete on public.roteirizador_estado from anon;
 revoke select, insert, update, delete on public.roteirizador_notas from anon;
 grant select, insert, update on public.roteirizador_estado to authenticated;
 grant select, insert, update, delete on public.roteirizador_notas to authenticated;
+
+-- =====================================================================
+-- APRENDIZADO COMPARTILHADO (aberto para leitura, só e-mail autorizado grava)
+-- ---------------------------------------------------------------------
+-- Guarda só os "costumes" que o app aprendeu, com clientes, CEPs, bairros e
+-- motoristas CODIFICADOS (não dá para ler os nomes). Quem abrir o app, mesmo
+-- sem login, baixa este aprendizado. Só quem tem login autorizado atualiza.
+-- =====================================================================
+create table if not exists public.roteirizador_aprendizado (
+  id            text primary key,
+  dados         jsonb not null default '{}'::jsonb,
+  atualizado_em timestamptz not null default now()
+);
+alter table public.roteirizador_aprendizado enable row level security;
+
+drop policy if exists "aprendizado_select" on public.roteirizador_aprendizado;
+drop policy if exists "aprendizado_insert" on public.roteirizador_aprendizado;
+drop policy if exists "aprendizado_update" on public.roteirizador_aprendizado;
+create policy "aprendizado_select" on public.roteirizador_aprendizado
+  for select to anon, authenticated using (true);
+create policy "aprendizado_insert" on public.roteirizador_aprendizado
+  for insert to authenticated with check (public.roteirizador_autorizado());
+create policy "aprendizado_update" on public.roteirizador_aprendizado
+  for update to authenticated using (public.roteirizador_autorizado()) with check (public.roteirizador_autorizado());
+
+grant select on public.roteirizador_aprendizado to anon, authenticated;
+grant insert, update on public.roteirizador_aprendizado to authenticated;

@@ -579,6 +579,10 @@
           <input id="learn-file-input" type="file" accept=".xml,.zip,.csv,.txt,.tsv,text/xml,application/xml,application/zip,application/x-zip-compressed,text/csv,text/plain" multiple class="hidden" />
         </div>
         <div id="learn-result" class="hidden border rounded-xl p-3 text-xs space-y-1"></div>
+        <div class="flex flex-wrap items-center gap-2">
+          <button id="btn-learn-share" type="button" class="bg-violet-600 hover:bg-violet-700 text-white text-xs font-semibold px-3 py-1.5 rounded-lg cursor-pointer">Enviar aprendizado para todos</button>
+          <span class="text-[11px] text-slate-500">Precisa de login na Nuvem. Vai só o costume codificado: nomes, CNPJs e endereços dos clientes não vão.</span>
+        </div>
         <div id="learn-stats" class="text-[11px] text-slate-600"></div>
       </div>
 
@@ -671,7 +675,7 @@
       //   versão nova o app guarda um backup completo ANTES de qualquer coisa.
       // * Nunca troque/apague as chaves do localStorage sem migrar os dados.
       // =====================================================================
-      const APP_VERSION = '2026.12.16-1';
+      const APP_VERSION = '2026.12.16-2';
       const APP_VERSION_KEY = 'roteirizador_app_version';
       const APP_KEY_PREFIXES = ['roteirizador_', 'sjrp-'];
       const BACKUP_EXCLUDE_FROM_FILE = ['roteirizador_gemini_key_v1', 'roteirizador_supabase_auth_v1'];
@@ -1046,10 +1050,11 @@
         });
 
         const remaining = [];
-        const learn = (typeof getLearnIndex === 'function' && typeof history !== 'undefined') ? getLearnIndex() : null;
+        const localLearn = (typeof getLearnIndex === 'function' && typeof history !== 'undefined') ? getLearnIndex() : null;
+        const learn = localLearn ? activeLearnIndex() : null;
         const useLearn = learn && learn.romaneios > 0;
         const carKeys = {}; state.cars.forEach(c => { carKeys[c.id] = {}; });
-        const addCarKeys = (carId, nf) => { if (!useLearn || !carKeys[carId]) return; nfPlaceKeys(nf, learn).forEach(k => { carKeys[carId][k] = (carKeys[carId][k] || 0) + 1; }); };
+        const addCarKeys = (carId, nf) => { if (!useLearn || !carKeys[carId]) return; nfPlaceKeys(nf, localLearn).forEach(k => { carKeys[carId][k] = (carKeys[carId][k] || 0) + 1; }); };
         for (const nf of sorted) {
           if (nf.manualCarId && state.cars.some(c => c.id === nf.manualCarId)) {
             assignments[nf.id] = { carId: nf.manualCarId, reason: 'Definido manualmente' };
@@ -1086,7 +1091,7 @@
 
         for (const { nf, candidates } of remaining) {
           const nfVal = Number(nf.value) || 0;
-          const nfKeys = useLearn ? nfPlaceKeys(nf, learn) : [];
+          const nfKeys = useLearn ? nfPlaceKeys(nf, localLearn) : [];
           const zoneInfo = detectSJRPZone(nf.address);
           const clientKey = normalizeText(nf.client);
           const preferredClientCarId = clientKey ? clientCarMap[clientKey] : null;
@@ -2625,6 +2630,7 @@
         else showToast('Nenhuma nota importada. Veja o motivo na tela.', 'error');
       }
 
+      document.getElementById('btn-learn-share').addEventListener('click', () => pushSharedLearning(false));
       document.getElementById('learn-file-input').addEventListener('change', async (e) => {
         await learnFromFiles(e.target.files);
         e.target.value = '';
@@ -3545,12 +3551,14 @@
           mots.add(g.mot);
           const arr = [...keys];
           arr.forEach(k => {
+            if (k.startsWith('doc:')) return;
             (mot[k] = mot[k] || {})[g.mot] = (mot[k][g.mot] || 0) + 1;
             const m = co[k] = co[k] || {};
-            arr.forEach(o => { if (o !== k) m[o] = (m[o] || 0) + 1; });
+            const typ = k.slice(0, 4);
+            arr.forEach(o => { if (o !== k && o.startsWith(typ)) m[o] = (m[o] || 0) + 1; });
           });
         });
-        learnIndex = { sig, co, mot, byNF, romaneios: Object.keys(groups).length, notas, motoristas: mots.size };
+        learnIndex = { sig, co, mot, byNF, romaneios: Object.keys(groups).length, notas, motoristas: mots.size, hk: k => k, hm: m => m };
         return learnIndex;
       }
       function nfPlaceKeys(nf, idx) {
@@ -3562,20 +3570,117 @@
       // Pontos de "costume" de mandar esta nota neste carro
       function learnedAffinity(idx, nfKeys, carKeyCounts, car) {
         let together = 0;
-        nfKeys.forEach(k => { const m = idx.co[k]; if (!m) return; for (const o in carKeyCounts) if (m[o]) together += m[o] * carKeyCounts[o]; });
+        nfKeys.forEach(k => {
+          const m = idx.co[idx.hk(k)]; if (!m) return;
+          for (const o in carKeyCounts) { const c = m[idx.hk(o)]; if (c) together += c * carKeyCounts[o]; }
+        });
         let motHits = 0;
         const cm = normalizeText(car.motorista || '');
-        if (cm) nfKeys.forEach(k => { const m = idx.mot[k]; if (m && m[cm]) motHits += m[cm]; });
+        if (cm) { const hm = idx.hm(cm); nfKeys.forEach(k => { const m = idx.mot[idx.hk(k)]; if (m && m[hm]) motHits += m[hm]; }); }
         return { together, motHits };
+      }
+
+      // ---------- Aprendizado compartilhado pela nuvem ----------
+      // Preencha url e key (chave anon/publishable, que é pública) do Supabase para que
+      // QUALQUER pessoa que abrir o app receba o aprendizado, mesmo sem configurar a nuvem.
+      // Vazio: usa a nuvem configurada neste aparelho (Configurações → Nuvem).
+      const SHARED_LEARNING_CFG = { url: '', key: '', id: 'principal' };
+      const LEARN_TABLE = 'roteirizador_aprendizado';
+      const LEARN_CACHE_STORAGE = 'roteirizador_aprendizado_cache_v1';
+      const LEARN_SALT = 'rsjrp-v1|';
+      function learnHash(str) {
+        // FNV-1a duplo (não reversível na prática): esconde nomes, CNPJs, CEPs e motoristas
+        let h1 = 0x811c9dc5, h2 = 0x01000193 ^ 0x5bd1e995;
+        const t = LEARN_SALT + str;
+        for (let i = 0; i < t.length; i++) {
+          const c = t.charCodeAt(i);
+          h1 ^= c; h1 = Math.imul(h1, 0x01000193) >>> 0;
+          h2 ^= c; h2 = Math.imul(h2 ^ (h2 >>> 15), 0x2c1b3c6d) >>> 0;
+        }
+        return (h1 >>> 0).toString(36) + (h2 >>> 0).toString(36);
+      }
+      function sharedLearnCfg() {
+        if (SHARED_LEARNING_CFG.url && SHARED_LEARNING_CFG.key) return { url: normalizeSupabaseUrl(SHARED_LEARNING_CFG.url), key: SHARED_LEARNING_CFG.key, id: SHARED_LEARNING_CFG.id || 'principal' };
+        const c = getCloudCfg();
+        return c ? { url: c.url, key: c.key, id: SHARED_LEARNING_CFG.id || 'principal' } : null;
+      }
+      function exportSharedLearning() {
+        const idx = getLearnIndex();
+        const co = {}, mot = {};
+        for (const k in idx.co) { const m = {}; for (const o in idx.co[k]) m[learnHash(o)] = idx.co[k][o]; co[learnHash(k)] = m; }
+        for (const k in idx.mot) { const m = {}; for (const o in idx.mot[k]) m[learnHash('m:' + o)] = idx.mot[k][o]; mot[learnHash(k)] = m; }
+        return { v: 1, atualizadoEm: new Date().toISOString(), romaneios: idx.romaneios, notas: idx.notas, motoristas: idx.motoristas, co, mot };
+      }
+      let sharedLearn = null;
+      function loadSharedLearnCache() {
+        try { const d = JSON.parse(localStorage.getItem(LEARN_CACHE_STORAGE) || 'null'); if (d && d.v === 1 && d.co) setSharedLearn(d, false); } catch (e) {}
+      }
+      function setSharedLearn(d, save) {
+        sharedLearn = { co: d.co || {}, mot: d.mot || {}, romaneios: d.romaneios || 0, notas: d.notas || 0, motoristas: d.motoristas || 0,
+          atualizadoEm: d.atualizadoEm || '', hk: learnHash, hm: m => learnHash('m:' + m) };
+        if (save) { try { localStorage.setItem(LEARN_CACHE_STORAGE, JSON.stringify(d)); } catch (e) {} }
+      }
+      // O aprendizado usado na separação: o mais completo entre o deste aparelho e o compartilhado
+      function activeLearnIndex() {
+        const local = getLearnIndex();
+        if (sharedLearn && sharedLearn.romaneios > local.romaneios) return sharedLearn;
+        return local;
+      }
+      async function pullSharedLearning() {
+        const cfg = sharedLearnCfg();
+        if (!cfg) return false;
+        try {
+          const headers = { apikey: cfg.key };
+          if (/^eyJ/.test(cfg.key)) headers.Authorization = 'Bearer ' + cfg.key;
+          const resp = await fetch(`${cfg.url}/rest/v1/${LEARN_TABLE}?select=dados,atualizado_em&id=eq.${encodeURIComponent(cfg.id)}`, { headers });
+          if (!resp.ok) return false;
+          const rows = await resp.json();
+          const d = rows && rows[0] && rows[0].dados;
+          if (!d || d.v !== 1) return false;
+          if (sharedLearn && sharedLearn.atualizadoEm === d.atualizadoEm) return true;
+          setSharedLearn(d, true);
+          renderAll();
+          renderLearnStats();
+          return true;
+        } catch (e) { return false; }
+      }
+      async function pushSharedLearning(silent) {
+        const cfg = sharedLearnCfg();
+        const cloud = getCloudCfg();
+        if (!cfg || !cloud || !getCloudAuth()) {
+          if (!silent) showToast('Para enviar o aprendizado para todos, entre na Nuvem com e-mail e senha (Configurações → Nuvem).', 'warn');
+          return false;
+        }
+        const local = getLearnIndex();
+        if (!local.romaneios) { if (!silent) showToast('Ainda não há aprendizado neste aparelho para enviar.', 'warn'); return false; }
+        if (sharedLearn && sharedLearn.romaneios > local.romaneios &&
+            !confirm(`O aprendizado da nuvem tem ${sharedLearn.romaneios} romaneios e o deste aparelho só ${local.romaneios}. Substituir mesmo assim?`)) return false;
+        try {
+          const d = exportSharedLearning();
+          await cloudRequest({ url: cfg.url, key: cfg.key, room: cloud.room }, 'POST', '?on_conflict=id',
+            [{ id: cfg.id, dados: d, atualizado_em: new Date().toISOString() }], { Prefer: 'resolution=merge-duplicates,return=minimal' }, LEARN_TABLE);
+          setSharedLearn(d, true);
+          renderLearnStats();
+          if (!silent) showToast('Aprendizado enviado: quem abrir o app já recebe!');
+          return true;
+        } catch (err) {
+          showToast('Não consegui enviar o aprendizado: ' + err.message, 'error');
+          return false;
+        }
       }
 
       function renderLearnStats() {
         const el = document.getElementById('learn-stats');
         if (!el) return;
         const idx = getLearnIndex();
-        el.innerHTML = idx.romaneios
-          ? `O app já aprendeu com <strong>${idx.romaneios}</strong> romaneio(s), <strong>${idx.notas}</strong> nota(s) e <strong>${idx.motoristas}</strong> motorista(s).`
-          : 'O app ainda não aprendeu com nenhum romaneio. Mande os XML de romaneio (com motorista) dos dias anteriores.';
+        const sh = sharedLearn;
+        el.innerHTML = (idx.romaneios
+          ? `Neste aparelho: <strong>${idx.romaneios}</strong> romaneio(s), <strong>${idx.notas}</strong> nota(s) e <strong>${idx.motoristas}</strong> motorista(s).`
+          : 'Neste aparelho o app ainda não aprendeu com nenhum romaneio.') +
+          '<br>' + (sh && sh.romaneios
+          ? `Compartilhado para todos: <strong>${sh.romaneios}</strong> romaneio(s), <strong>${sh.notas}</strong> nota(s)` + (sh.atualizadoEm ? ` (atualizado em ${fmtDateTimeBR(sh.atualizadoEm)})` : '') + '.'
+          : (sharedLearnCfg() ? 'Ainda não há aprendizado compartilhado na nuvem.' : 'Aprendizado compartilhado: a nuvem ainda não foi configurada.')) +
+          `<br><span class="text-slate-500">A separação usa ${activeLearnIndex() === sh ? 'o aprendizado compartilhado' : 'o aprendizado deste aparelho'}.</span>`;
       }
 
       async function learnFromFiles(fileList) {
@@ -3611,6 +3716,7 @@
         renderLearnStats();
         // Recalcula a separação de hoje com o que foi aprendido (sem mudar as notas do dia)
         renderAll();
+        if (notes.length && getCloudAuth() && getCloudCfg()) pushSharedLearning(true).then(ok => { if (ok) showToast('Aprendizado enviado para todos!'); });
         showToast(notes.length ? 'Aprendizado atualizado!' : 'Nenhuma nota encontrada.', notes.length ? undefined : 'error');
       }
 
@@ -4317,9 +4423,11 @@
 
       loadState();
       loadHistory();
+      loadSharedLearnCache();
       updateAIKeyUI();
       renderAll();
-      BOOT_BACKUP.then(trimUnusedDefaultCars).catch(() => {}).finally(() => { if (getCloudCfg()) cloudPull(true); });
+      BOOT_BACKUP.then(trimUnusedDefaultCars).catch(() => {}).finally(() => { if (getCloudCfg()) cloudPull(true); pullSharedLearning(); });
+      setInterval(pullSharedLearning, 10 * 60 * 1000);
     })();
   </script>
 </body>
