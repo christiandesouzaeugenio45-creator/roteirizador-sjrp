@@ -471,12 +471,15 @@
               Mapa de Entregas — São José do Rio Preto
             </h2>
             <p class="text-xs text-slate-500">
-              Mostra apenas as notas de São José do Rio Preto do dia, marcadas pela cor e número do carro.
+              Pinos = endereços de São José do Rio Preto (cor e número do carro). Clique num pino ou num endereço da lateral para ver as notas e trocar NF de carro.
             </p>
           </div>
           <div id="map-legend" class="flex flex-wrap items-center gap-2"></div>
         </div>
-        <div id="sjrp-map" class="w-full rounded-xl border border-slate-200 overflow-hidden z-0" style="height: 420px;"></div>
+        <div class="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_360px] gap-3">
+          <div id="sjrp-map" class="w-full rounded-xl border border-slate-200 overflow-hidden z-0" style="height: 560px;"></div>
+          <aside id="map-side" class="bg-slate-50 border border-slate-200 rounded-xl flex flex-col overflow-hidden" style="max-height: 560px; min-height: 320px;"></aside>
+        </div>
         <div class="text-[11px] text-slate-500 flex flex-wrap items-center justify-between gap-2">
           <span id="map-status">Suba notas de São José do Rio Preto para plotar os pinos no mapa.</span>
           <button id="btn-center-sjrp" type="button" class="text-[11px] font-semibold text-teal-700 hover:underline cursor-pointer">
@@ -698,7 +701,7 @@
       //   versão nova o app guarda um backup completo ANTES de qualquer coisa.
       // * Nunca troque/apague as chaves do localStorage sem migrar os dados.
       // =====================================================================
-      const APP_VERSION = '2026.12.16-5';
+      const APP_VERSION = '2026.12.16-6';
       const APP_VERSION_KEY = 'roteirizador_app_version';
       const APP_KEY_PREFIXES = ['roteirizador_', 'sjrp-'];
       const BACKUP_EXCLUDE_FROM_FILE = ['roteirizador_gemini_key_v1', 'roteirizador_supabase_auth_v1'];
@@ -1575,66 +1578,284 @@
           }).join('')}
         `;
 
-        const sjrpNfs = state.nfs.filter(nf => {
-          const nc = normalizeText(nf.city);
-          return !nc || nc.includes('rio preto') || nc.includes('sjrp');
-        });
+        renderMapSide();
+        const myGen = ++mapRenderGen;
+        const keepView = mapKeepView; mapKeepView = false;
+
+        const groups = mapAddressGroups().filter(g => g.sjrp);
 
         sjrpMarkerLayer.clearLayers();
+        sjrpMarkersByKey = {};
         const statusEl = document.getElementById('map-status');
 
-        if (sjrpNfs.length === 0) {
-          fitSJRP();
+        if (groups.length === 0) {
+          if (!keepView) fitSJRP();
           statusEl.innerHTML = '<span>Nenhuma nota de São José do Rio Preto carregada hoje.</span>';
           return;
         }
 
-        statusEl.innerHTML = `<span>Localizando ${sjrpNfs.length} endereço(s) em São José do Rio Preto...</span>`;
+        statusEl.innerHTML = `<span>Localizando ${groups.length} endereço(s) em São José do Rio Preto...</span>`;
         const bounds = [];
         let approxCount = 0;
+        let nfCount = 0;
 
-        for (const nf of sjrpNfs) {
-          const assign = state.assignments[nf.id] || {};
-          if (mapFilterCarId !== 'all' && assign.carId !== mapFilterCarId) continue;
-
-          const carIndex = state.cars.findIndex(c => c.id === assign.carId);
-          const car = carIndex >= 0 ? state.cars[carIndex] : null;
-          const col = carIndex >= 0 ? CAR_COLORS[carIndex % CAR_COLORS.length] : { bg: '#64748b', text: '#ffffff' };
-          const labelNum = carIndex >= 0 ? String(carIndex + 1) : '?';
-
-          const coords = await geocodeSJRPAddress(nf.address);
+        for (const g of groups) {
+          const coords = await geocodeSJRPAddress(g.address);
+          if (myGen !== mapRenderGen) return; // um desenho mais novo começou
           if (coords.approx) approxCount++;
 
-          const isHigh = (Number(nf.value) || 0) >= state.threshold;
-          const ringStyle = isHigh && car && getTrackedMode(car) === 'no' ? 'border: 3px solid #e11d48;' : 'border: 2px solid #ffffff;';
-
+          const main = g.mainCar;
+          const col = main ? main.col : { bg: '#64748b', text: '#ffffff' };
+          const labelNum = main ? String(main.idx + 1) : '?';
+          const hasAlert = g.nfs.some(n => g.alerts[n.id]);
+          const mixed = g.carIds.length > 1;
+          const ringStyle = hasAlert ? 'border: 3px solid #f97316;' : (g.highNoTrack ? 'border: 3px solid #e11d48;' : 'border: 2px solid #ffffff;');
+          const badge = g.nfs.length > 1 ? `<span style="position:absolute; top:-7px; right:-9px; background:#0f172a; color:#fff; font-size:9px; font-weight:700; min-width:16px; height:16px; padding:0 3px; border-radius:9999px; display:flex; align-items:center; justify-content:center; border:1px solid #fff;">${g.nfs.length}</span>` : '';
           const icon = L.divIcon({
             className: 'custom-car-pin',
-            html: `<div style="background:${col.bg}; color:${col.text}; ${ringStyle} width:28px; height:28px; border-radius:9999px; display:flex; align-items:center; justify-content:center; font-weight:700; font-size:12px; box-shadow:0 2px 6px rgba(0,0,0,0.35);">${labelNum}</div>`,
+            html: `<div style="position:relative; background:${mixed ? `linear-gradient(135deg, ${col.bg} 50%, ${g.secondCol} 50%)` : col.bg}; color:${col.text}; ${ringStyle} width:28px; height:28px; border-radius:9999px; display:flex; align-items:center; justify-content:center; font-weight:700; font-size:12px; box-shadow:0 2px 6px rgba(0,0,0,0.35);">${labelNum}${badge}</div>`,
             iconSize: [28, 28],
             iconAnchor: [14, 14]
           });
 
           const marker = L.marker([coords.lat, coords.lng], { icon });
-          marker.bindPopup(`
-            <div style="font-family: Inter, sans-serif; font-size: 12px; min-width: 190px;">
-              <div style="font-weight: 700; color: ${col.bg}; margin-bottom: 4px;">
-                ${car ? car.name : 'Sem Carro'} ${car ? (getTrackedMode(car) === 'yes' ? '(Rastreado)' : getTrackedMode(car) === 'no' ? '(Sem Rastreio)' : '(A definir)') : ''}
-              </div>
-              <div><strong>NF #${nf.nf}</strong> — ${nf.client}</div>
-              <div style="color: #475569; margin-top: 2px;">${nf.address}</div>
-              <div style="margin-top: 4px; font-weight: 600;">${nf.boxes} cx &bull; ${formatBRL(nf.value)}</div>
-              <div style="font-size: 11px; color: #64748b; margin-top: 2px;">${assign.reason || ''}${coords.approx ? ' (posição aproximada por região)' : ''}</div>
-            </div>
-          `);
+          marker.bindPopup(mapPopupHtml(g, coords), { maxWidth: 300 });
+          marker.on('click', () => openMapAddress(g.key, false));
           marker.addTo(sjrpMarkerLayer);
+          sjrpMarkersByKey[g.key] = marker;
           bounds.push([coords.lat, coords.lng]);
+          nfCount += g.nfs.length;
         }
 
-        if (bounds.length > 0) {
+        if (bounds.length > 0 && !keepView) {
           sjrpMap.fitBounds(bounds, { padding: [35, 35], maxZoom: 15 });
         }
-        statusEl.innerHTML = `<span>${bounds.length} entrega(s) de São José do Rio Preto plotadas no mapa${approxCount > 0 ? ` (${approxCount} por região aproximada)` : ''}.</span>`;
+        statusEl.innerHTML = `<span>${bounds.length} endereço(s) / ${nfCount} nota(s) de São José do Rio Preto no mapa${approxCount > 0 ? ` (${approxCount} por região aproximada)` : ''}.</span>`;
+      }
+
+      // ---------- Mapa: endereços agrupados, lateral e troca de NF de carro ----------
+      let mapRenderGen = 0;
+      let mapKeepView = false;
+      let sjrpMarkersByKey = {};
+      let mapSideAddr = null;          // chave do endereço aberto na lateral
+      let mapSideSel = new Set();      // NFs marcadas no endereço aberto
+      let mapSideMoving = false;       // mostrando a lista de carros para trocar
+      let mapSideQuery = '';
+      let mapSideScope = 'sjrp';       // 'sjrp' | 'all'
+
+      function isSJRPCity(city) {
+        const nc = normalizeText(city);
+        return !nc || nc.includes('rio preto') || nc.includes('sjrp');
+      }
+
+      function carInfo(carId) {
+        const idx = state.cars.findIndex(c => c.id === carId);
+        if (idx < 0) return null;
+        return { car: state.cars[idx], idx, col: CAR_COLORS[idx % CAR_COLORS.length] };
+      }
+
+      // Agrupa as notas do dia por endereço (respeitando o filtro de carro do mapa).
+      function mapAddressGroups(ignoreFilter) {
+        const alerts = volumeAlerts();
+        const byKey = {};
+        const order = [];
+        state.nfs.forEach(nf => {
+          const assign = state.assignments[nf.id] || {};
+          if (!ignoreFilter && mapFilterCarId !== 'all' && assign.carId !== mapFilterCarId) return;
+          const key = addressKey(nf);
+          if (!byKey[key]) { byKey[key] = { key, address: nf.address || '', city: nf.city || '', sjrp: isSJRPCity(nf.city), nfs: [], alerts }; order.push(key); }
+          byKey[key].nfs.push(nf);
+        });
+        return order.map(k => {
+          const g = byKey[k];
+          g.boxes = g.nfs.reduce((a, n) => a + (Number(n.boxes) || 0), 0);
+          g.value = Math.round(g.nfs.reduce((a, n) => a + (Number(n.value) || 0), 0) * 100) / 100;
+          g.clients = [...new Set(g.nfs.map(n => (n.client || '').trim()).filter(Boolean))];
+          const perCar = {};
+          g.nfs.forEach(n => { const cid = (state.assignments[n.id] || {}).carId || 'unassigned'; perCar[cid] = (perCar[cid] || 0) + (Number(n.boxes) || 0) + 0.001; });
+          g.carIds = Object.keys(perCar).sort((x, y) => perCar[y] - perCar[x]);
+          g.mainCar = carInfo(g.carIds[0]);
+          const second = g.carIds[1] ? carInfo(g.carIds[1]) : null;
+          g.secondCol = second ? second.col.bg : '#64748b';
+          g.highNoTrack = g.nfs.some(n => {
+            const ci = carInfo((state.assignments[n.id] || {}).carId);
+            return (Number(n.value) || 0) >= state.threshold && ci && getTrackedMode(ci.car) === 'no';
+          });
+          return g;
+        });
+      }
+
+      function mapPopupHtml(g, coords) {
+        const e = escapeHtmlSafe;
+        const cars = g.carIds.map(cid => { const ci = carInfo(cid); return ci ? `<span style="color:${ci.col.bg}; font-weight:700;">${e(ci.car.name)}</span>` : '<span style="color:#64748b; font-weight:700;">Sem carro</span>'; }).join(' + ');
+        const clientes = g.clients.slice(0, 4).map(c => e(c)).join('<br>') + (g.clients.length > 4 ? `<br><span style="color:#64748b;">+ ${g.clients.length - 4} cliente(s)</span>` : '');
+        const big = g.nfs.filter(n => g.alerts[n.id]);
+        return `
+          <div style="font-family: Inter, sans-serif; font-size: 12px; min-width: 210px;">
+            <div style="margin-bottom: 4px;">${cars}</div>
+            <div style="color: #475569; margin-bottom: 6px;">${e(g.address)}</div>
+            <table style="width:100%; border-collapse:collapse; font-size:12px;">
+              <tr><td style="color:#64748b; padding:1px 0;">Valor</td><td style="text-align:right; font-weight:700;">${formatBRL(g.value)}</td></tr>
+              <tr><td style="color:#64748b; padding:1px 0;">Volumetria</td><td style="text-align:right; font-weight:700;">${g.boxes} vol.</td></tr>
+              <tr><td style="color:#64748b; padding:1px 0;">Notas</td><td style="text-align:right; font-weight:700;">${g.nfs.length}</td></tr>
+            </table>
+            <div style="margin-top:6px; color:#64748b; font-size:11px;">Cliente${g.clients.length > 1 ? 's' : ''}</div>
+            <div style="font-weight:600;">${clientes || '—'}</div>
+            ${big.length ? `<div style="margin-top:6px; color:#c2410c; font-weight:700; font-size:11px;">⚠ ${big.map(n => `NF ${e(n.nf)} com ${Number(n.boxes) || 0} vol.`).join(', ')}</div>` : ''}
+            ${coords && coords.approx ? '<div style="font-size:10px; color:#94a3b8; margin-top:4px;">Posição aproximada por região</div>' : ''}
+            <button type="button" data-map-open-addr="${e(g.key)}" style="margin-top:8px; width:100%; background:#0f766e; color:#fff; border:0; border-radius:8px; padding:6px 8px; font-weight:700; font-size:12px; cursor:pointer;">Ver notas / trocar de carro</button>
+          </div>`;
+      }
+
+      function openMapAddress(key, fly) {
+        if (mapSideAddr !== key) { mapSideSel = new Set(); mapSideMoving = false; }
+        mapSideAddr = key;
+        renderMapSide();
+        if (fly && sjrpMap && sjrpMarkersByKey[key]) {
+          const m = sjrpMarkersByKey[key];
+          sjrpMap.setView(m.getLatLng(), Math.max(sjrpMap.getZoom(), 15));
+          m.openPopup();
+        }
+        const side = document.getElementById('map-side');
+        if (side && window.innerWidth < 1024) side.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+
+      function renderMapSide() {
+        const side = document.getElementById('map-side');
+        if (!side) return;
+        const e = escapeHtmlSafe;
+        const all = mapAddressGroups();
+        const g = mapSideAddr ? all.find(x => x.key === mapSideAddr) : null;
+        if (mapSideAddr && !g) { mapSideAddr = null; mapSideSel = new Set(); mapSideMoving = false; }
+
+        if (!g) {
+          const scoped = all.filter(x => mapSideScope === 'all' || x.sjrp);
+          const q = normalizeText(mapSideQuery);
+          const list = scoped
+            .filter(x => !q || normalizeText(`${x.address} ${x.city} ${x.clients.join(' ')} ${x.nfs.map(n => n.nf).join(' ')}`).includes(q))
+            .sort((x, y) => y.boxes - x.boxes || y.value - x.value);
+          const totBoxes = scoped.reduce((a, x) => a + x.boxes, 0);
+          const totValue = scoped.reduce((a, x) => a + x.value, 0);
+          const totNfs = scoped.reduce((a, x) => a + x.nfs.length, 0);
+          side.innerHTML = `
+            <div class="p-3 border-b border-slate-200 space-y-2 bg-white">
+              <div class="flex items-center justify-between gap-2">
+                <div class="text-xs font-bold text-slate-900">Endereços (${scoped.length})</div>
+                <div class="flex rounded-lg border border-slate-300 overflow-hidden text-[11px] font-semibold">
+                  <button type="button" data-map-scope="sjrp" class="px-2 py-1 cursor-pointer ${mapSideScope === 'sjrp' ? 'bg-slate-900 text-white' : 'bg-white text-slate-700'}">Rio Preto</button>
+                  <button type="button" data-map-scope="all" class="px-2 py-1 cursor-pointer ${mapSideScope === 'all' ? 'bg-slate-900 text-white' : 'bg-white text-slate-700'}">Todas cidades</button>
+                </div>
+              </div>
+              <div class="grid grid-cols-3 gap-1.5 text-center">
+                <div class="bg-slate-50 rounded-lg py-1"><div class="text-[10px] text-slate-500">Notas</div><div class="text-xs font-bold text-slate-900">${totNfs}</div></div>
+                <div class="bg-slate-50 rounded-lg py-1"><div class="text-[10px] text-slate-500">Volumes</div><div class="text-xs font-bold text-slate-900">${totBoxes}</div></div>
+                <div class="bg-slate-50 rounded-lg py-1"><div class="text-[10px] text-slate-500">Valor</div><div class="text-xs font-bold text-slate-900">${formatBRL(totValue)}</div></div>
+              </div>
+              <input id="map-side-search" type="text" value="${e(mapSideQuery)}" placeholder="Buscar endereço, cliente ou NF..." class="w-full text-xs bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 outline-none focus:ring-2 focus:ring-teal-500">
+            </div>
+            <div class="flex-1 overflow-y-auto divide-y divide-slate-200">
+              ${list.length ? list.map(x => {
+                const big = x.nfs.some(n => x.alerts[n.id]);
+                const dots = x.carIds.map(cid => { const ci = carInfo(cid); return `<span title="${ci ? e(ci.car.name) : 'Sem carro'}" class="inline-flex items-center justify-center w-4 h-4 rounded-full text-[9px] font-bold" style="background:${ci ? ci.col.bg : '#64748b'}; color:${ci ? ci.col.text : '#fff'};">${ci ? ci.idx + 1 : '?'}</span>`; }).join('');
+                return `<button type="button" data-map-addr="${e(x.key)}" class="w-full text-left px-3 py-2 hover:bg-white cursor-pointer block">
+                  <div class="flex items-start justify-between gap-2">
+                    <div class="min-w-0">
+                      <div class="text-xs font-semibold text-slate-900 truncate">${e(x.address || x.clients[0] || 'Sem endereço')}</div>
+                      <div class="text-[11px] text-slate-500 truncate">${e(x.clients.slice(0, 2).join(', '))}${x.clients.length > 2 ? ` +${x.clients.length - 2}` : ''}${x.sjrp ? '' : ` · ${e(x.city)}`}</div>
+                    </div>
+                    <div class="flex gap-0.5 shrink-0">${dots}</div>
+                  </div>
+                  <div class="mt-1 flex items-center gap-3 text-[11px]">
+                    <span class="text-slate-600"><b class="text-slate-900">${x.nfs.length}</b> nota${x.nfs.length > 1 ? 's' : ''}</span>
+                    <span class="${big ? 'text-orange-600 font-bold' : 'text-slate-600'}"><b class="${big ? '' : 'text-slate-900'}">${x.boxes}</b> vol.${big ? ' ⚠' : ''}</span>
+                    <span class="text-slate-900 font-bold ml-auto">${formatBRL(x.value)}</span>
+                  </div>
+                </button>`;
+              }).join('') : `<div class="p-4 text-xs text-slate-500">${scoped.length ? 'Nenhum endereço encontrado na busca.' : 'Nenhuma nota carregada para este filtro.'}</div>`}
+            </div>`;
+          return;
+        }
+
+        // Detalhe de um endereço: notas com quadradinho
+        mapSideSel.forEach(id => { if (!g.nfs.some(n => n.id === id)) mapSideSel.delete(id); });
+        if (!mapSideSel.size) mapSideMoving = false;
+        const selCount = mapSideSel.size;
+        const allChecked = selCount > 0 && selCount === g.nfs.length;
+        side.innerHTML = `
+          <div class="p-3 border-b border-slate-200 bg-white space-y-1">
+            <button type="button" data-map-back class="text-[11px] font-semibold text-teal-700 hover:underline cursor-pointer">← Todos os endereços</button>
+            <div class="text-xs font-bold text-slate-900">${e(g.address || 'Sem endereço')}</div>
+            <div class="text-[11px] text-slate-500">${e(g.city || '')}</div>
+            <div class="flex items-center gap-3 text-[11px] pt-1">
+              <span class="text-slate-600"><b class="text-slate-900">${g.nfs.length}</b> nota${g.nfs.length > 1 ? 's' : ''}</span>
+              <span class="text-slate-600"><b class="text-slate-900">${g.boxes}</b> vol.</span>
+              <span class="ml-auto font-bold text-slate-900">${formatBRL(g.value)}</span>
+            </div>
+          </div>
+          <div class="px-3 py-1.5 border-b border-slate-200 flex items-center gap-2 text-[11px] text-slate-600">
+            <label class="inline-flex items-center gap-1.5 cursor-pointer"><input type="checkbox" data-map-check-all ${allChecked ? 'checked' : ''} class="w-4 h-4 accent-teal-600 cursor-pointer"> Marcar todas</label>
+            ${selCount ? `<span class="ml-auto font-semibold text-slate-900">${selCount} marcada${selCount > 1 ? 's' : ''}</span>` : ''}
+          </div>
+          <div class="flex-1 overflow-y-auto divide-y divide-slate-200">
+            ${g.nfs.map(n => {
+              const ci = carInfo((state.assignments[n.id] || {}).carId);
+              const big = g.alerts[n.id];
+              const checked = mapSideSel.has(n.id);
+              return `<label class="flex items-start gap-2.5 px-3 py-2 cursor-pointer ${checked ? 'bg-teal-50' : 'hover:bg-white'}">
+                <input type="checkbox" data-map-nf="${e(n.id)}" ${checked ? 'checked' : ''} class="mt-0.5 w-4 h-4 accent-teal-600 cursor-pointer shrink-0">
+                <div class="min-w-0 flex-1">
+                  <div class="flex items-center justify-between gap-2">
+                    <span class="text-xs font-bold text-slate-900">NF ${e(n.nf)}</span>
+                    <span class="text-xs font-bold text-slate-900">${formatBRL(n.value)}</span>
+                  </div>
+                  <div class="text-[11px] text-slate-700 truncate">${e(n.client || '—')}</div>
+                  <div class="flex items-center gap-2 text-[11px] mt-0.5">
+                    <span class="${big ? 'text-orange-600 font-bold' : 'text-slate-600'}">${Number(n.boxes) || 0} vol.${big ? ' ⚠ muitos volumes' : ''}</span>
+                    <span class="ml-auto inline-flex items-center gap-1 font-semibold" style="color:${ci ? ci.col.bg : '#64748b'};">● ${ci ? e(ci.car.name) : 'Sem carro'}${n.manualCarId ? ' 📌' : ''}</span>
+                  </div>
+                </div>
+              </label>`;
+            }).join('')}
+          </div>
+          ${selCount ? `<div class="p-3 border-t border-slate-200 bg-white space-y-2">
+            ${!mapSideMoving ? `<button type="button" data-map-move class="w-full bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold rounded-lg px-3 py-2 cursor-pointer">Trocar ${selCount > 1 ? `essas ${selCount} NFs` : 'essa NF'} de carro</button>` : `
+              <div class="flex items-center justify-between"><span class="text-xs font-bold text-slate-900">Mandar para qual carro?</span><button type="button" data-map-move-cancel class="text-[11px] text-slate-500 hover:text-slate-900 cursor-pointer">Cancelar</button></div>
+              <div class="space-y-1 max-h-48 overflow-y-auto">
+                ${state.cars.map((c, idx) => {
+                  const col = CAR_COLORS[idx % CAR_COLORS.length];
+                  const nNotas = state.nfs.filter(n => (state.assignments[n.id] || {}).carId === c.id).length;
+                  const nVol = state.nfs.filter(n => (state.assignments[n.id] || {}).carId === c.id).reduce((a, n) => a + (Number(n.boxes) || 0), 0);
+                  return `<button type="button" data-map-move-to="${e(c.id)}" class="w-full flex items-center gap-2 text-left border border-slate-200 bg-white hover:border-teal-500 rounded-lg px-2.5 py-1.5 cursor-pointer">
+                    <span class="inline-flex items-center justify-center w-5 h-5 rounded-full text-[10px] font-bold shrink-0" style="background:${col.bg}; color:${col.text};">${idx + 1}</span>
+                    <span class="text-xs font-semibold text-slate-900 truncate">${e(c.name)}</span>
+                    <span class="ml-auto text-[10px] text-slate-500 shrink-0">${nNotas} nf · ${nVol} vol.</span>
+                  </button>`;
+                }).join('')}
+                <button type="button" data-map-move-new class="w-full flex items-center gap-2 text-left border border-dashed border-teal-500 bg-white hover:bg-teal-50 rounded-lg px-2.5 py-1.5 cursor-pointer">
+                  <span class="inline-flex items-center justify-center w-5 h-5 rounded-full text-xs font-bold bg-teal-600 text-white shrink-0">+</span>
+                  <span class="text-xs font-bold text-teal-700">Adicionar novo carro</span>
+                </button>
+              </div>`}
+          </div>` : ''}`;
+      }
+
+      function moveMapSelection(carId) {
+        const ids = [...mapSideSel];
+        if (!ids.length) return;
+        let car = state.cars.find(c => c.id === carId);
+        if (carId === '__new__') {
+          car = createDefaultCar(state.cars.length);
+          state.cars.push(car);
+        }
+        if (!car) return;
+        let moved = 0;
+        ids.forEach(id => { const n = state.nfs.find(x => x.id === id); if (n) { n.manualCarId = car.id; moved++; } });
+        mapSideSel = new Set();
+        mapSideMoving = false;
+        mapKeepView = true;
+        saveState();
+        renderAll();
+        showToast(`${moved} NF${moved > 1 ? 's' : ''} ${moved > 1 ? 'foram' : 'foi'} para ${car.name}${carId === '__new__' ? ' (carro novo)' : ''}.`);
       }
 
       function renderAll() {
@@ -2048,6 +2269,45 @@
         if (!btn) return;
         mapFilterCarId = btn.dataset.mapFilter;
         renderSJRPMap();
+      });
+
+      // Botão "Ver notas" dentro do balão do pino
+      document.getElementById('sjrp-map').addEventListener('click', (e) => {
+        const btn = e.target.closest('[data-map-open-addr]');
+        if (!btn) return;
+        openMapAddress(btn.dataset.mapOpenAddr, false);
+      }, true); // captura: o Leaflet não deixa o clique do balão subir
+
+      const mapSideEl = document.getElementById('map-side');
+      mapSideEl.addEventListener('click', (e) => {
+        const t = e.target;
+        let b;
+        if ((b = t.closest('[data-map-addr]'))) { openMapAddress(b.dataset.mapAddr, true); return; }
+        if ((b = t.closest('[data-map-scope]'))) { mapSideScope = b.dataset.mapScope; renderMapSide(); return; }
+        if (t.closest('[data-map-back]')) { mapSideAddr = null; mapSideSel = new Set(); mapSideMoving = false; renderMapSide(); if (sjrpMap) sjrpMap.closePopup(); return; }
+        if (t.closest('[data-map-move]')) { mapSideMoving = true; renderMapSide(); return; }
+        if (t.closest('[data-map-move-cancel]')) { mapSideMoving = false; renderMapSide(); return; }
+        if ((b = t.closest('[data-map-move-to]'))) { moveMapSelection(b.dataset.mapMoveTo); return; }
+        if (t.closest('[data-map-move-new]')) { moveMapSelection('__new__'); return; }
+      });
+      mapSideEl.addEventListener('change', (e) => {
+        const t = e.target;
+        if (t.matches('[data-map-nf]')) {
+          if (t.checked) mapSideSel.add(t.dataset.mapNf); else mapSideSel.delete(t.dataset.mapNf);
+          renderMapSide();
+        } else if (t.matches('[data-map-check-all]')) {
+          const g = mapAddressGroups().find(x => x.key === mapSideAddr);
+          mapSideSel = new Set(t.checked && g ? g.nfs.map(n => n.id) : []);
+          renderMapSide();
+        }
+      });
+      mapSideEl.addEventListener('input', (e) => {
+        if (e.target.id !== 'map-side-search') return;
+        mapSideQuery = e.target.value;
+        const pos = e.target.selectionStart;
+        renderMapSide();
+        const inp = document.getElementById('map-side-search');
+        if (inp) { inp.focus(); try { inp.setSelectionRange(pos, pos); } catch (err) {} }
       });
 
       // Fleet preset buttons (1, 2, 3, 4 cars)
