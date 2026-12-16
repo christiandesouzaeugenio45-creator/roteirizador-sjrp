@@ -569,6 +569,22 @@
         </div>
       </div>
 
+      <!-- Alerta de volumetria -->
+      <div class="bg-white border border-slate-200 rounded-xl p-4 shadow-xs space-y-2">
+        <h2 class="text-sm font-bold text-slate-900 flex items-center gap-2">
+          <i data-lucide="package" class="w-4 h-4 text-orange-500"></i>
+          Alerta de volumetria
+        </h2>
+        <p class="text-xs text-slate-500">Muitas notas no mesmo endereço não é problema. O app avisa quando <strong>uma NF sozinha</strong> tem muitos volumes,
+          porque, dependendo do tamanho das caixas, a carga pode não caber (confira a cubagem).</p>
+        <div class="flex items-center gap-2 text-sm text-slate-600">
+          <span>Avisar quando uma NF tiver</span>
+          <input id="vol-alert-input" type="number" min="1" step="1" value="15"
+            class="w-20 bg-white text-slate-900 text-sm font-semibold px-2.5 py-1.5 rounded-lg border border-slate-300 focus:outline-none focus:border-teal-500" />
+          <span>volumes ou mais</span>
+        </div>
+      </div>
+
       <!-- Ensinar o app -->
       <div class="bg-white border border-slate-200 rounded-xl p-4 shadow-xs space-y-2 no-print">
         <h2 class="text-sm font-bold text-slate-900 flex items-center gap-2">
@@ -682,7 +698,7 @@
       //   versão nova o app guarda um backup completo ANTES de qualquer coisa.
       // * Nunca troque/apague as chaves do localStorage sem migrar os dados.
       // =====================================================================
-      const APP_VERSION = '2026.12.16-4';
+      const APP_VERSION = '2026.12.16-5';
       const APP_VERSION_KEY = 'roteirizador_app_version';
       const APP_KEY_PREFIXES = ['roteirizador_', 'sjrp-'];
       const BACKUP_EXCLUDE_FROM_FILE = ['roteirizador_gemini_key_v1', 'roteirizador_supabase_auth_v1'];
@@ -1727,9 +1743,37 @@
         }
       }
 
+      // ---------- Alerta de volumetria (por NF, com o contexto do endereço) ----------
+      const VOL_ALERT_STORAGE = 'roteirizador_vol_alerta_v1';
+      function getVolAlert() {
+        try { const v = Number(localStorage.getItem(VOL_ALERT_STORAGE)); if (v >= 1) return Math.round(v); } catch (e) {}
+        return 15;
+      }
+      function addressKey(nf) {
+        const a = normalizeText(nf.address || '');
+        const cep = (a.match(/cep\s*(\d{5})-?(\d{3})/) || []).slice(1).join('');
+        const street = a.split(' - ')[0].replace(/[^a-z0-9 ]/g, ' ').replace(/\b(rua|r|avenida|av|alameda|al|travessa|tv|rodovia|rod)\b/g, '').replace(/\s+/g, ' ').trim();
+        if (street) return street + '|' + (cep || canonicalCity(nf.city));
+        return 'cli:' + normalizeText(nf.client) + '|' + canonicalCity(nf.city);
+      }
+      function volumeAlerts() {
+        const lim = getVolAlert();
+        const byAddr = {};
+        state.nfs.forEach(n => { const k = addressKey(n); (byAddr[k] = byAddr[k] || []).push(n); });
+        const alerts = {}; // nf.id -> info
+        Object.values(byAddr).forEach(list => {
+          const tot = list.reduce((a, n) => a + (Number(n.boxes) || 0), 0);
+          list.forEach(n => {
+            if ((Number(n.boxes) || 0) >= lim) alerts[n.id] = { boxes: Number(n.boxes) || 0, notas: list.length, total: tot };
+          });
+        });
+        return alerts;
+      }
+
       function renderRoutes() {
         const container = document.getElementById('routes-container');
         container.innerHTML = '';
+        const volAlerts = volumeAlerts();
 
         const q = normalizeText(state.searchQuery);
         const groups = {};
@@ -1852,6 +1896,17 @@
             }
           }
 
+          const heavy = group.items.filter(i => volAlerts[i.nf.id]);
+          if (heavy.length) {
+            headerHTML += `
+              <div class="px-4 py-2 bg-orange-50 border-b border-orange-200 text-xs text-orange-900 flex items-start gap-2">
+                <i data-lucide="package" class="w-4 h-4 text-orange-600 shrink-0 mt-0.5"></i>
+                <div><strong>Atenção à volumetria:</strong> ${heavy.map(({ nf }) => { const a = volAlerts[nf.id];
+                  return `NF ${escapeHtmlSafe(nf.nf)} tem <strong>${a.boxes} volumes</strong>` + (a.notas > 1 ? ` (o endereço tem ${a.notas} notas e ${a.total} volumes no total)` : ''); }).join('; ')}.
+                  Dependendo do tamanho das caixas, pode não caber no veículo &mdash; confira a cubagem.</div>
+              </div>`;
+          }
+
           if (group.items.length === 0) {
             card.innerHTML = headerHTML + `<div class="p-4 text-xs text-slate-400 text-center">Nenhuma nota carregada neste carro ainda.</div>`;
             container.appendChild(card);
@@ -1871,7 +1926,7 @@
                 <td class="px-3 py-2.5 text-xs text-slate-800 font-medium">${nf.client}</td>
                 <td class="px-3 py-2.5 text-xs text-slate-600">${nf.address}</td>
                 <td class="px-3 py-2.5 text-xs text-slate-700 font-medium">${nf.city}</td>
-                <td class="px-3 py-2.5 text-xs text-slate-700 text-center font-semibold">${nf.boxes}</td>
+                <td class="px-3 py-2.5 text-xs text-center font-semibold ${volAlerts[nf.id] ? 'text-orange-700' : 'text-slate-700'}">${nf.boxes}${volAlerts[nf.id] ? '<span title="Muitos volumes numa NF: confira a cubagem" class="ml-1 inline-flex items-center px-1.5 rounded-full bg-orange-100 text-orange-800 text-[10px] font-bold">&#9888; cubagem</span>' : ''}</td>
                 <td class="px-3 py-2.5 text-xs font-semibold whitespace-nowrap ${isHighVal ? 'text-rose-700' : 'text-slate-900'}">
                   ${formatBRL(nf.value)}
                 </td>
@@ -2199,6 +2254,18 @@
         saveState();
         renderAll();
       });
+
+      (function () {
+        const el = document.getElementById('vol-alert-input');
+        el.value = getVolAlert();
+        el.addEventListener('input', () => {
+          const v = Math.round(Number(el.value));
+          if (!(v >= 1)) return;
+          try { localStorage.setItem(VOL_ALERT_STORAGE, String(v)); } catch (e) {}
+          renderRoutes();
+          if (window.lucide) window.lucide.createIcons();
+        });
+      })();
 
       document.getElementById('tracking-threshold').addEventListener('input', (e) => {
         state.threshold = Math.max(0, Number(e.target.value) || 0);
