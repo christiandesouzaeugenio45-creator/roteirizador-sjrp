@@ -157,3 +157,29 @@ create policy "aprendizado_update" on public.roteirizador_aprendizado
 
 grant select on public.roteirizador_aprendizado to anon, authenticated;
 grant insert, update on public.roteirizador_aprendizado to authenticated;
+
+-- =====================================================================
+-- FINALIZAÇÃO DO DIA: uma linha por dia de operação (só login autorizado)
+-- =====================================================================
+create table if not exists public.roteirizador_operacoes (
+  id            text primary key,              -- "<código da operação>:<AAAA-MM-DD>"
+  operacao      text not null,
+  dia           date not null,
+  dados         jsonb not null default '{}'::jsonb,
+  atualizado_em timestamptz not null default now()
+);
+create index if not exists roteirizador_operacoes_operacao_idx on public.roteirizador_operacoes (operacao, dia);
+alter table public.roteirizador_operacoes enable row level security;
+
+drop policy if exists "operacoes_select" on public.roteirizador_operacoes;
+drop policy if exists "operacoes_insert" on public.roteirizador_operacoes;
+drop policy if exists "operacoes_update" on public.roteirizador_operacoes;
+create policy "operacoes_select" on public.roteirizador_operacoes
+  for select to authenticated using (public.roteirizador_autorizado());
+create policy "operacoes_insert" on public.roteirizador_operacoes
+  for insert to authenticated with check (public.roteirizador_autorizado());
+create policy "operacoes_update" on public.roteirizador_operacoes
+  for update to authenticated using (public.roteirizador_autorizado()) with check (public.roteirizador_autorizado());
+
+revoke all on public.roteirizador_operacoes from anon;
+grant select, insert, update on public.roteirizador_operacoes to authenticated;

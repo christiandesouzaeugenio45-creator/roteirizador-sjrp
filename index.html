@@ -260,8 +260,15 @@
             <i data-lucide="cpu" class="w-3.5 h-3.5"></i>
             <span>Recalcular Carros</span>
           </button>
+          <button id="btn-finalizar" type="button"
+            class="inline-flex items-center gap-1.5 text-xs font-semibold text-white bg-violet-600 hover:bg-violet-700 px-3.5 py-1.5 rounded-lg transition cursor-pointer">
+            <i data-lucide="flag" class="w-3.5 h-3.5"></i>
+            <span>Finalização</span>
+          </button>
         </div>
       </div>
+
+      <div id="finalizacao-panel" class="hidden no-print bg-violet-50 border border-violet-200 rounded-xl p-4 text-xs space-y-3"></div>
 
       <div id="routes-container" class="space-y-4"></div>
 
@@ -675,7 +682,7 @@
       //   versão nova o app guarda um backup completo ANTES de qualquer coisa.
       // * Nunca troque/apague as chaves do localStorage sem migrar os dados.
       // =====================================================================
-      const APP_VERSION = '2026.12.16-3';
+      const APP_VERSION = '2026.12.16-4';
       const APP_VERSION_KEY = 'roteirizador_app_version';
       const APP_KEY_PREFIXES = ['roteirizador_', 'sjrp-'];
       const BACKUP_EXCLUDE_FROM_FILE = ['roteirizador_gemini_key_v1', 'roteirizador_supabase_auth_v1'];
@@ -2630,6 +2637,128 @@
         else showToast('Nenhuma nota importada. Veja o motivo na tela.', 'error');
       }
 
+
+      // ---------- FINALIZAÇÃO DO DIA ----------
+      // Guarda o dia (carros + notas) neste aparelho e na nuvem, marca cada nota no Histórico
+      // com o carro em que saiu e o app aprende com o dia (como se fosse um romaneio por carro).
+      const OPS_STORAGE = 'roteirizador_operacoes_v1';
+      const OPS_TABLE = 'roteirizador_operacoes';
+      function loadOps() { try { return JSON.parse(localStorage.getItem(OPS_STORAGE) || '{}') || {}; } catch (e) { return {}; } }
+      function saveOps(o) { try { localStorage.setItem(OPS_STORAGE, JSON.stringify(o)); } catch (e) { showToast('Memória do navegador cheia ao guardar a finalização.', 'error'); } }
+
+      function buildOperation(dia) {
+        computeAllAssignments();
+        const carros = state.cars.map(c => {
+          const notas = state.nfs.filter(n => (state.assignments[n.id] || {}).carId === c.id)
+            .map(n => ({ nf: n.nf, cliente: n.client, endereco: n.address, cidade: n.city, caixas: Number(n.boxes) || 0, valor: Number(n.value) || 0 }));
+          return { id: c.id, nome: c.name, motorista: c.motorista || '', tipo: getVehicleType(c), rastreio: getTrackedMode(c), cidades: c.cities || [],
+            notas, caixas: notas.reduce((a, n) => a + n.caixas, 0), valor: Math.round(notas.reduce((a, n) => a + n.valor, 0) * 100) / 100 };
+        });
+        const semCarro = state.nfs.filter(n => !state.cars.some(c => c.id === (state.assignments[n.id] || {}).carId))
+          .map(n => ({ nf: n.nf, cliente: n.client, cidade: n.city, caixas: Number(n.boxes) || 0, valor: Number(n.value) || 0 }));
+        return { dia, finalizadoEm: new Date().toISOString(), carros, semCarro,
+          totais: { notas: state.nfs.length, caixas: carros.reduce((a, c) => a + c.caixas, 0), valor: Math.round(state.nfs.reduce((a, n) => a + (Number(n.value) || 0), 0) * 100) / 100 } };
+      }
+
+      function openFinalizacao() {
+        const panel = document.getElementById('finalizacao-panel');
+        if (!state.nfs.length) { showToast('Não há notas no dia para finalizar.', 'warn'); return; }
+        const hoje = localDay(new Date().toISOString());
+        const renderBody = (dia) => {
+          const op = buildOperation(dia);
+          const prev = loadOps()[dia];
+          const e = escapeHtmlSafe;
+          panel.innerHTML = `
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="font-bold text-violet-900 text-sm flex items-center gap-2"><i data-lucide="flag" class="w-4 h-4"></i> Finalização do dia</div>
+              <label class="flex items-center gap-2 font-semibold text-slate-700">Dia da operação:
+                <input id="fz-dia" type="date" value="${dia}" class="border border-violet-300 rounded-lg px-2 py-1 bg-white text-xs" /></label>
+            </div>
+            ${prev ? `<div class="text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2 py-1">Este dia já foi finalizado em ${fmtDateTimeBR(prev.finalizadoEm)}. Confirmar de novo substitui a finalização anterior (a anterior vai para o backup).</div>` : ''}
+            <table class="w-full text-left bg-white rounded-lg overflow-hidden">
+              <thead><tr class="text-slate-500 border-b border-violet-100"><th class="p-2">Carro</th><th class="p-2">Motorista</th><th class="p-2 text-right">Notas</th><th class="p-2 text-right">Caixas</th><th class="p-2 text-right">Valor</th></tr></thead>
+              <tbody>${op.carros.filter(c => c.notas.length).map(c => `<tr class="border-b border-violet-50"><td class="p-2 font-semibold">${e(c.nome)}</td><td class="p-2">${e(c.motorista ? prettyPersonName(c.motorista) : '—')}</td><td class="p-2 text-right">${c.notas.length}</td><td class="p-2 text-right">${c.caixas}</td><td class="p-2 text-right whitespace-nowrap">${formatBRL(c.valor)}</td></tr>`).join('')}
+              <tr class="font-bold"><td class="p-2">Total</td><td></td><td class="p-2 text-right">${op.totais.notas}</td><td class="p-2 text-right">${op.totais.caixas}</td><td class="p-2 text-right whitespace-nowrap">${formatBRL(op.totais.valor)}</td></tr></tbody>
+            </table>
+            ${op.semCarro.length ? `<div class="text-rose-700 font-semibold">${op.semCarro.length} nota(s) sem carro: elas vão na finalização, mas o app não aprende com elas.</div>` : ''}
+            <div class="text-slate-600">Ao confirmar: o dia vai para a nuvem (com login), cada nota fica no Histórico com o carro e o dia em que saiu, e o app aprende com a divisão de hoje. As notas do dia continuam na tela.</div>
+            <div class="flex flex-wrap gap-2">
+              <button id="fz-confirm" type="button" class="bg-violet-600 hover:bg-violet-700 text-white font-semibold px-3 py-1.5 rounded-lg cursor-pointer">Confirmar e enviar para a nuvem</button>
+              <button id="fz-cancel" type="button" class="bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 px-3 py-1.5 rounded-lg cursor-pointer">Cancelar</button>
+            </div>`;
+          if (window.lucide) window.lucide.createIcons();
+          document.getElementById('fz-dia').addEventListener('change', (ev) => { if (/^\d{4}-\d{2}-\d{2}$/.test(ev.target.value)) renderBody(ev.target.value); });
+          document.getElementById('fz-cancel').addEventListener('click', () => panel.classList.add('hidden'));
+          document.getElementById('fz-confirm').addEventListener('click', () => confirmFinalizacao(document.getElementById('fz-dia').value || dia));
+        };
+        renderBody(hoje);
+        panel.classList.remove('hidden');
+        panel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      }
+
+      async function confirmFinalizacao(dia) {
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(dia)) { showToast('Escolha o dia da operação.', 'warn'); return; }
+        const panel = document.getElementById('finalizacao-panel');
+        const ops = loadOps();
+        if (ops[dia]) await saveSnapshot('Antes de finalizar de novo o dia ' + fmtDateBR(dia));
+        const op = buildOperation(dia);
+        op.enviadoEm = null;
+        ops[dia] = op;
+        saveOps(ops);
+        // Histórico: cada nota com o carro e o dia em que saiu
+        const quando = dia + 'T12:00:00';
+        recordHistory(state.nfs.map(n => Object.assign({}, n, { quando })));
+        op.carros.forEach(c => {
+          const car = state.cars.find(x => x.id === c.id);
+          c.notas.forEach(n => {
+            const key = findHistoryKeyByNF(n.nf);
+            if (!key || !history[key]) return;
+            history[key].carro = c.nome;
+            history[key].finalizacao = { dia, carroId: c.id, carro: c.nome, motorista: (car && car.motorista) || c.nome };
+            historyDirty.add(key);
+          });
+        });
+        saveHistory();
+        renderLearnStats();
+        renderAll();
+        const sent = await pushPendingOperations(true);
+        if (getCloudAuth() && getCloudCfg()) pushSharedLearning(true);
+        panel.innerHTML = `
+          <div class="font-bold text-violet-900 text-sm">Dia ${fmtDateBR(dia)} finalizado: ${op.totais.notas} nota(s), ${op.totais.caixas} caixa(s), ${formatBRL(op.totais.valor)}.</div>
+          <div class="${sent ? 'text-emerald-700' : 'text-amber-800'} font-semibold">${sent ? 'Enviado para a nuvem.' : 'Guardado neste aparelho. Será enviado para a nuvem quando você entrar com login (Configurações → Nuvem).'}</div>
+          <div class="text-slate-600">O app já aprendeu com a divisão de hoje.</div>
+          <div class="flex flex-wrap gap-2">
+            <button id="fz-zerar" type="button" class="bg-white hover:bg-rose-50 border border-rose-300 text-rose-700 font-semibold px-3 py-1.5 rounded-lg cursor-pointer">Zerar as notas para começar o próximo dia</button>
+            <button id="fz-fechar" type="button" class="bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 px-3 py-1.5 rounded-lg cursor-pointer">Fechar</button>
+          </div>`;
+        document.getElementById('fz-zerar').addEventListener('click', () => { document.getElementById('btn-clear-nfs').click(); panel.classList.add('hidden'); });
+        document.getElementById('fz-fechar').addEventListener('click', () => panel.classList.add('hidden'));
+        showToast(sent ? `Dia ${fmtDateBR(dia)} finalizado e enviado para a nuvem!` : `Dia ${fmtDateBR(dia)} finalizado (guardado neste aparelho).`, sent ? undefined : 'warn');
+      }
+
+      async function pushPendingOperations(silent) {
+        const cfg = getCloudCfg();
+        if (!cfg || !getCloudAuth()) return false;
+        const ops = loadOps();
+        const pend = Object.keys(ops).filter(d => !ops[d].enviadoEm);
+        if (!pend.length) return true;
+        try {
+          await cloudRequest(cfg, 'POST', '?on_conflict=id',
+            pend.map(d => ({ id: cfg.room + ':' + d, operacao: cfg.room, dia: d, dados: ops[d], atualizado_em: new Date().toISOString() })),
+            { Prefer: 'resolution=merge-duplicates,return=minimal' }, OPS_TABLE);
+          const now = new Date().toISOString();
+          const cur = loadOps();
+          pend.forEach(d => { if (cur[d]) cur[d].enviadoEm = now; });
+          saveOps(cur);
+          return true;
+        } catch (err) {
+          if (!silent) showToast('Não consegui enviar a finalização: ' + err.message, 'error');
+          else console.warn('Finalização:', err.message);
+          if (/não encontrada/i.test(err.message)) showToast('Para enviar a finalização, rode o supabase.sql atualizado (tabela roteirizador_operacoes).', 'warn');
+          return false;
+        }
+      }
+      document.getElementById('btn-finalizar').addEventListener('click', openFinalizacao);
       document.getElementById('btn-learn-share').addEventListener('click', () => pushSharedLearning(false));
       document.getElementById('learn-file-input').addEventListener('change', async (e) => {
         await learnFromFiles(e.target.files);
@@ -3540,8 +3669,12 @@
           const r = history[k];
           const nk = normalizeNFKey(r.nf); if (nk) byNF[nk] = r;
           const t = (r.details || {}).transferencia || {};
-          if (!t.romaneio || !t.motorista || /^ajuste manual$/i.test(String(t.motorista).trim())) continue;
-          (groups[t.romaneio] = groups[t.romaneio] || { mot: normalizeText(t.motorista), recs: [] }).recs.push(r);
+          const fz = r.finalizacao || null;
+          let gid = '', gmot = '';
+          if (t.romaneio && t.motorista && !/^ajuste manual$/i.test(String(t.motorista).trim())) { gid = t.romaneio; gmot = t.motorista; }
+          else if (fz && fz.dia && fz.carroId) { gid = 'fz:' + fz.dia + ':' + fz.carroId; gmot = fz.motorista || fz.carro || ''; }
+          if (!gid || !gmot) continue;
+          (groups[gid] = groups[gid] || { mot: normalizeText(gmot), recs: [] }).recs.push(r);
         }
         const co = {}, mot = {};
         let notas = 0; const mots = new Set();
@@ -4221,6 +4354,7 @@
           return;
         }
         await cloudPull(false);
+        pushPendingOperations(true);
       });
       document.getElementById('btn-cloud-logout').addEventListener('click', () => {
         setCloudAuth(null);
@@ -4426,7 +4560,7 @@
       loadSharedLearnCache();
       updateAIKeyUI();
       renderAll();
-      BOOT_BACKUP.then(trimUnusedDefaultCars).catch(() => {}).finally(() => { if (getCloudCfg()) cloudPull(true); pullSharedLearning(); });
+      BOOT_BACKUP.then(trimUnusedDefaultCars).catch(() => {}).finally(() => { if (getCloudCfg()) cloudPull(true).then(() => pushPendingOperations(true)); pullSharedLearning(); });
       setInterval(pullSharedLearning, 10 * 60 * 1000);
     })();
   </script>
