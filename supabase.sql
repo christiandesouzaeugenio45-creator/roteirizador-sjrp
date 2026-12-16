@@ -66,3 +66,67 @@ create policy "notas_delete" on public.roteirizador_notas
   for delete to anon, authenticated using (true);
 
 grant select, insert, update, delete on public.roteirizador_notas to anon, authenticated;
+
+-- =====================================================================
+-- LOGIN COM SENHA (só e-mails autorizados leem e gravam)
+-- ---------------------------------------------------------------------
+-- Depois de rodar este arquivo:
+--   1. Authentication -> Users -> Add user -> Create new user
+--      (e-mail + senha; deixe marcado "Auto Confirm User").
+--   2. Authentication -> Sign In / Providers: desative "Allow new users to sign up".
+--   3. Numa nova query, autorize o e-mail (troque pelo seu):
+--        insert into public.roteirizador_usuarios (email) values ('seu@email.com') on conflict do nothing;
+--   4. No app: Configurações -> Nuvem -> preencha e-mail e senha -> Conectar e Testar.
+-- Nada é apagado: as tabelas e os dados continuam; só as regras de acesso mudam.
+-- =====================================================================
+
+create table if not exists public.roteirizador_usuarios (
+  email     text primary key,
+  criado_em timestamptz not null default now()
+);
+alter table public.roteirizador_usuarios enable row level security;
+revoke all on public.roteirizador_usuarios from anon, authenticated;
+
+create or replace function public.roteirizador_autorizado()
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select exists (
+    select 1 from public.roteirizador_usuarios u
+    where lower(u.email) = lower(coalesce(auth.jwt() ->> 'email', ''))
+  );
+$$;
+revoke all on function public.roteirizador_autorizado() from public, anon;
+grant execute on function public.roteirizador_autorizado() to authenticated;
+
+-- Troca as regras abertas (anon) por regras que exigem login autorizado
+drop policy if exists "roteirizador_select" on public.roteirizador_estado;
+drop policy if exists "roteirizador_insert" on public.roteirizador_estado;
+drop policy if exists "roteirizador_update" on public.roteirizador_estado;
+create policy "roteirizador_select" on public.roteirizador_estado
+  for select to authenticated using (public.roteirizador_autorizado());
+create policy "roteirizador_insert" on public.roteirizador_estado
+  for insert to authenticated with check (public.roteirizador_autorizado());
+create policy "roteirizador_update" on public.roteirizador_estado
+  for update to authenticated using (public.roteirizador_autorizado()) with check (public.roteirizador_autorizado());
+
+drop policy if exists "notas_select" on public.roteirizador_notas;
+drop policy if exists "notas_insert" on public.roteirizador_notas;
+drop policy if exists "notas_update" on public.roteirizador_notas;
+drop policy if exists "notas_delete" on public.roteirizador_notas;
+create policy "notas_select" on public.roteirizador_notas
+  for select to authenticated using (public.roteirizador_autorizado());
+create policy "notas_insert" on public.roteirizador_notas
+  for insert to authenticated with check (public.roteirizador_autorizado());
+create policy "notas_update" on public.roteirizador_notas
+  for update to authenticated using (public.roteirizador_autorizado()) with check (public.roteirizador_autorizado());
+create policy "notas_delete" on public.roteirizador_notas
+  for delete to authenticated using (public.roteirizador_autorizado());
+
+revoke select, insert, update, delete on public.roteirizador_estado from anon;
+revoke select, insert, update, delete on public.roteirizador_notas from anon;
+grant select, insert, update on public.roteirizador_estado to authenticated;
+grant select, insert, update, delete on public.roteirizador_notas to authenticated;

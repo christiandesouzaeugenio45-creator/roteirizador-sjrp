@@ -622,7 +622,8 @@
         <div class="text-xs text-slate-700">
           <strong class="text-sky-900">Salvar na nuvem (Supabase):</strong>
           1) rode o arquivo <code>supabase.sql</code> no SQL Editor do Supabase; 2) cole aqui a <em>Project URL</em> e a chave <em>anon public</em>
-          (Supabase &rarr; Project Settings &rarr; API); 3) escolha um código de operação (o mesmo em todos os aparelhos).
+          (Supabase &rarr; Project Settings &rarr; API); 3) escolha um código de operação (o mesmo em todos os aparelhos);
+          4) entre com o <strong>e-mail e a senha</strong> do usuário criado no Supabase (a senha não fica salva no aparelho).
         </div>
         <span id="cloud-status-badge" class="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-slate-200 text-slate-700">Desconectado</span>
       </div>
@@ -633,6 +634,16 @@
           class="text-xs font-mono bg-white border border-sky-300 rounded-lg px-2.5 py-1.5 focus:outline-none focus:border-sky-500" />
         <input id="cloud-room-input" type="text" placeholder="Código da operação (ex.: sjrp-7f3k9q2)"
           class="text-xs font-mono bg-white border border-sky-300 rounded-lg px-2.5 py-1.5 focus:outline-none focus:border-sky-500" />
+      </div>
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-2 items-center">
+        <input id="cloud-email-input" type="email" autocomplete="username" placeholder="E-mail do login"
+          class="text-xs bg-white border border-sky-300 rounded-lg px-2.5 py-1.5 focus:outline-none focus:border-sky-500" />
+        <input id="cloud-pass-input" type="password" autocomplete="current-password" placeholder="Senha"
+          class="text-xs bg-white border border-sky-300 rounded-lg px-2.5 py-1.5 focus:outline-none focus:border-sky-500" />
+        <div class="flex items-center gap-2">
+          <span id="cloud-auth-label" class="text-[11px] text-slate-600">Sem login</span>
+          <button id="btn-cloud-logout" type="button" class="hidden bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 text-[11px] font-medium px-2 py-1 rounded-lg cursor-pointer">Sair</button>
+        </div>
       </div>
       <div class="flex flex-wrap items-center gap-2">
         <button id="btn-cloud-connect" type="button" class="bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold px-3 py-1.5 rounded-lg cursor-pointer">Conectar e Testar</button>
@@ -660,10 +671,10 @@
       //   versão nova o app guarda um backup completo ANTES de qualquer coisa.
       // * Nunca troque/apague as chaves do localStorage sem migrar os dados.
       // =====================================================================
-      const APP_VERSION = '2026.12.15-6';
+      const APP_VERSION = '2026.12.16-1';
       const APP_VERSION_KEY = 'roteirizador_app_version';
       const APP_KEY_PREFIXES = ['roteirizador_', 'sjrp-'];
-      const BACKUP_EXCLUDE_FROM_FILE = ['roteirizador_gemini_key_v1'];
+      const BACKUP_EXCLUDE_FROM_FILE = ['roteirizador_gemini_key_v1', 'roteirizador_supabase_auth_v1'];
       const MAX_SNAPSHOTS = 40;
 
       function isAppKey(k) {
@@ -3784,13 +3795,73 @@
         return u;
       }
 
-      async function cloudRequest(cfg, method, query, body, extraHeaders, table) {
+      // ---------- Login (Supabase Auth): só a sessão fica salva, nunca a senha ----------
+      const CLOUD_AUTH_STORAGE = 'roteirizador_supabase_auth_v1';
+      function getCloudAuth() {
+        try { const a = JSON.parse(localStorage.getItem(CLOUD_AUTH_STORAGE) || 'null'); if (a && a.refresh_token) return a; } catch (e) {}
+        return null;
+      }
+      function setCloudAuth(a) {
+        try { if (a) localStorage.setItem(CLOUD_AUTH_STORAGE, JSON.stringify(a)); else localStorage.removeItem(CLOUD_AUTH_STORAGE); } catch (e) {}
+        renderCloudAuth();
+      }
+      function renderCloudAuth() {
+        const a = getCloudAuth();
+        const lbl = document.getElementById('cloud-auth-label');
+        const out = document.getElementById('btn-cloud-logout');
+        if (lbl) lbl.innerHTML = a ? 'Entrou como <strong>' + escapeHtmlSafe(a.email || '') + '</strong>' : 'Sem login';
+        if (out) out.classList.toggle('hidden', !a);
+        const em = document.getElementById('cloud-email-input');
+        if (em && a && !em.value) em.value = a.email || '';
+      }
+      async function authCall(cfg, grant, body) {
+        let resp;
+        try {
+          resp = await fetch(`${cfg.url}/auth/v1/token?grant_type=${grant}`, {
+            method: 'POST', headers: { apikey: cfg.key, 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+          });
+        } catch (e) { throw new Error('Não foi possível acessar o Supabase. Confira a Project URL e sua internet.'); }
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok || !data.access_token) {
+          const m = String(data.error_description || data.msg || data.message || data.error || ('HTTP ' + resp.status));
+          if (/invalid login|invalid_grant|credentials/i.test(m)) throw new Error('E-mail ou senha incorretos.');
+          if (/not confirmed/i.test(m)) throw new Error('Este e-mail ainda não foi confirmado no Supabase (marque "Auto Confirm User").');
+          throw new Error(m);
+        }
+        return {
+          access_token: data.access_token, refresh_token: data.refresh_token,
+          expires_at: Date.now() + (Number(data.expires_in) || 3600) * 1000,
+          email: (data.user && data.user.email) || body.email || ''
+        };
+      }
+      async function cloudLogin(cfg, email, password) {
+        const a = await authCall(cfg, 'password', { email, password });
+        setCloudAuth(a);
+        return a;
+      }
+      let refreshing = null;
+      async function getAccessToken(cfg, force) {
+        const a = getCloudAuth();
+        if (!a) return null;
+        if (!force && a.access_token && a.expires_at - 60000 > Date.now()) return a.access_token;
+        if (!refreshing) {
+          refreshing = authCall(cfg, 'refresh_token', { refresh_token: a.refresh_token })
+            .then(n => { n.email = n.email || a.email; setCloudAuth(n); return n.access_token; })
+            .catch(err => { if (/incorretos|invalid|expired|not found|revoked/i.test(err.message)) setCloudAuth(null); return null; })
+            .finally(() => { refreshing = null; });
+        }
+        return refreshing;
+      }
+
+      async function cloudRequest(cfg, method, query, body, extraHeaders, table, retried) {
         const headers = Object.assign({
           apikey: cfg.key,
           'Content-Type': 'application/json'
         }, extraHeaders || {});
-        // Chaves antigas (JWT eyJ...) também vão no Authorization; as novas sb_publishable_ não.
-        if (/^eyJ/.test(cfg.key)) headers.Authorization = 'Bearer ' + cfg.key;
+        const token = await getAccessToken(cfg);
+        // Com login: vai o token do usuário. Sem login: chaves antigas (JWT eyJ...) vão no Authorization; as novas sb_publishable_ não.
+        if (token) headers.Authorization = 'Bearer ' + token;
+        else if (/^eyJ/.test(cfg.key)) headers.Authorization = 'Bearer ' + cfg.key;
         let resp;
         try {
           resp = await fetch(`${cfg.url}/rest/v1/${table || CLOUD_TABLE}${query || ''}`, {
@@ -3798,6 +3869,10 @@
           });
         } catch (e) {
           throw new Error('Não foi possível acessar o Supabase. Confira a Project URL e sua internet.');
+        }
+        if (resp.status === 401 && token && !retried) {
+          const fresh = await getAccessToken(cfg, true);
+          if (fresh) return cloudRequest(cfg, method, query, body, extraHeaders, table, true);
         }
         const text = await resp.text();
         let data = null;
@@ -3807,11 +3882,17 @@
           if (resp.status === 404 || /relation .* does not exist|Could not find the table/i.test(msg)) {
             throw new Error('Tabela não encontrada. Rode o arquivo supabase.sql no SQL Editor do Supabase.');
           }
-          if (resp.status === 401 || /Invalid API key|JWT/i.test(msg)) {
-            throw new Error('Chave inválida. Use a chave "anon public" de Project Settings → API.');
+          if (/JWT expired|invalid JWT|bad_jwt/i.test(msg) && token) {
+            setCloudAuth(null);
+            throw new Error('Seu login expirou. Entre de novo com e-mail e senha em Configurações → Nuvem.');
           }
           if (/row-level security|permission denied/i.test(msg)) {
-            throw new Error('Permissão negada pelo Supabase. Rode novamente o supabase.sql (ele cria as regras de acesso).');
+            throw new Error(token
+              ? 'Permissão negada: este e-mail não está autorizado. Rode no Supabase: insert into public.roteirizador_usuarios (email) values (\'' + ((getCloudAuth() || {}).email || 'seu@email.com') + '\');'
+              : 'A nuvem exige login: preencha e-mail e senha em Configurações → Nuvem e toque em Conectar e Testar.');
+          }
+          if (resp.status === 401 || /Invalid API key|JWT/i.test(msg)) {
+            throw new Error('Chave inválida. Use a chave "anon public" de Project Settings → API.');
           }
           throw new Error(msg);
         }
@@ -4007,13 +4088,48 @@
         }
         if (!room) { showToast('Escolha um código de operação.', 'warn'); return; }
         try { localStorage.setItem(CLOUD_CFG_STORAGE, JSON.stringify({ url, key, room })); } catch (e) {}
+        const cfg = { url, key, room };
+        const email = document.getElementById('cloud-email-input').value.trim();
+        const passEl = document.getElementById('cloud-pass-input');
+        const pass = passEl.value;
+        if (email && pass) {
+          setCloudStatus('Entrando...', 'busy');
+          try { await cloudLogin(cfg, email, pass); }
+          catch (err) { setCloudStatus('Erro', 'error'); showToast(err.message, 'error'); return; }
+          finally { passEl.value = ''; }
+        } else if (!getCloudAuth()) {
+          showToast('Preencha o e-mail e a senha do login da nuvem.', 'warn');
+          return;
+        }
+        // Confere se o e-mail está autorizado antes de sincronizar
+        try {
+          const ok = await cloudRequest(cfg, 'POST', '', {}, null, 'rpc/roteirizador_autorizado');
+          if (ok !== true) {
+            setCloudStatus('Sem permissão', 'error');
+            showToast('Login certo, mas este e-mail não está autorizado. Rode no Supabase: insert into public.roteirizador_usuarios (email) values (\'' + ((getCloudAuth() || {}).email || '') + '\');', 'error');
+            return;
+          }
+        } catch (err) {
+          setCloudStatus('Erro', 'error');
+          showToast(/não encontrada/i.test(err.message) ? 'Rode o supabase.sql atualizado no SQL Editor do Supabase (parte do login).' : err.message, 'error');
+          return;
+        }
         await cloudPull(false);
       });
+      document.getElementById('btn-cloud-logout').addEventListener('click', () => {
+        setCloudAuth(null);
+        cloudReady = false;
+        historyCloudOk = false;
+        setCloudStatus('Sem login', 'off');
+        showToast('Você saiu da nuvem. Os dados continuam salvos neste navegador.', 'warn');
+      });
+      renderCloudAuth();
 
       document.getElementById('btn-cloud-push').addEventListener('click', () => cloudPush(false));
       document.getElementById('btn-cloud-pull').addEventListener('click', () => cloudPull(false));
       document.getElementById('btn-cloud-clear').addEventListener('click', () => {
         try { localStorage.removeItem(CLOUD_CFG_STORAGE); } catch (e) {}
+        setCloudAuth(null);
         cloudReady = false;
         historyCloudOk = false;
         ['cloud-url-input', 'cloud-key-input', 'cloud-room-input'].forEach(id => { document.getElementById(id).value = ''; });
