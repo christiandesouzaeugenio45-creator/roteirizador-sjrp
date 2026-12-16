@@ -675,7 +675,7 @@
       //   versão nova o app guarda um backup completo ANTES de qualquer coisa.
       // * Nunca troque/apague as chaves do localStorage sem migrar os dados.
       // =====================================================================
-      const APP_VERSION = '2026.12.16-2';
+      const APP_VERSION = '2026.12.16-3';
       const APP_VERSION_KEY = 'roteirizador_app_version';
       const APP_KEY_PREFIXES = ['roteirizador_', 'sjrp-'];
       const BACKUP_EXCLUDE_FROM_FILE = ['roteirizador_gemini_key_v1', 'roteirizador_supabase_auth_v1'];
@@ -3584,7 +3584,7 @@
       // Preencha url e key (chave anon/publishable, que é pública) do Supabase para que
       // QUALQUER pessoa que abrir o app receba o aprendizado, mesmo sem configurar a nuvem.
       // Vazio: usa a nuvem configurada neste aparelho (Configurações → Nuvem).
-      const SHARED_LEARNING_CFG = { url: '', key: '', id: 'principal' };
+      const SHARED_LEARNING_CFG = { url: 'https://dwxdbmjvvvheicjgqnia.supabase.co', key: 'sb_publishable_dKMAjrxEdXxDbVAe8ixALg_Vx7SGMuJ', id: 'principal' };
       const LEARN_TABLE = 'roteirizador_aprendizado';
       const LEARN_CACHE_STORAGE = 'roteirizador_aprendizado_cache_v1';
       const LEARN_SALT = 'rsjrp-v1|';
