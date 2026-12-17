@@ -669,33 +669,34 @@
     <div class="bg-sky-50 border border-sky-200 rounded-xl p-3 space-y-2">
       <div class="flex flex-wrap items-center justify-between gap-2">
         <div class="text-xs text-slate-700">
-          <strong class="text-sky-900">Salvar na nuvem (Supabase):</strong>
-          1) rode o arquivo <code>supabase.sql</code> no SQL Editor do Supabase; 2) cole aqui a <em>Project URL</em> e a chave <em>anon public</em>
-          (Supabase &rarr; Project Settings &rarr; API); 3) escolha um código de operação (o mesmo em todos os aparelhos);
-          4) entre com o <strong>e-mail e a senha</strong> do usuário criado no Supabase (a senha não fica salva no aparelho).
+          <strong class="text-sky-900">Entrar na nuvem:</strong> digite só o seu <strong>e-mail e senha</strong> e clique em <strong>Entrar</strong>.
+          Depois disso o app salva e baixa tudo sozinho (a senha não fica salva no aparelho).
         </div>
         <span id="cloud-status-badge" class="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-slate-200 text-slate-700">Desconectado</span>
       </div>
-      <div class="grid grid-cols-1 md:grid-cols-3 gap-2">
-        <input id="cloud-url-input" type="text" placeholder="https://xxxx.supabase.co"
-          class="text-xs font-mono bg-white border border-sky-300 rounded-lg px-2.5 py-1.5 focus:outline-none focus:border-sky-500" />
-        <input id="cloud-key-input" type="password" placeholder="Chave anon public (eyJ... ou sb_publishable_...)"
-          class="text-xs font-mono bg-white border border-sky-300 rounded-lg px-2.5 py-1.5 focus:outline-none focus:border-sky-500" />
-        <input id="cloud-room-input" type="text" placeholder="Código da operação (ex.: sjrp-7f3k9q2)"
-          class="text-xs font-mono bg-white border border-sky-300 rounded-lg px-2.5 py-1.5 focus:outline-none focus:border-sky-500" />
-      </div>
       <div class="grid grid-cols-1 md:grid-cols-3 gap-2 items-center">
-        <input id="cloud-email-input" type="email" autocomplete="username" placeholder="E-mail do login"
-          class="text-xs bg-white border border-sky-300 rounded-lg px-2.5 py-1.5 focus:outline-none focus:border-sky-500" />
+        <input id="cloud-email-input" type="email" autocomplete="username" placeholder="E-mail"
+          class="text-sm bg-white border border-sky-300 rounded-lg px-2.5 py-2 focus:outline-none focus:border-sky-500" />
         <input id="cloud-pass-input" type="password" autocomplete="current-password" placeholder="Senha"
-          class="text-xs bg-white border border-sky-300 rounded-lg px-2.5 py-1.5 focus:outline-none focus:border-sky-500" />
+          class="text-sm bg-white border border-sky-300 rounded-lg px-2.5 py-2 focus:outline-none focus:border-sky-500" />
         <div class="flex items-center gap-2">
           <span id="cloud-auth-label" class="text-[11px] text-slate-600">Sem login</span>
           <button id="btn-cloud-logout" type="button" class="hidden bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 text-[11px] font-medium px-2 py-1 rounded-lg cursor-pointer">Sair</button>
         </div>
       </div>
+      <details class="text-[11px] text-slate-600">
+        <summary class="cursor-pointer select-none">Configuração avançada (não precisa mexer)</summary>
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-2 mt-2">
+          <input id="cloud-url-input" type="text" placeholder="https://xxxx.supabase.co"
+            class="text-xs font-mono bg-white border border-sky-300 rounded-lg px-2.5 py-1.5 focus:outline-none focus:border-sky-500" />
+          <input id="cloud-key-input" type="password" placeholder="Chave anon public (eyJ... ou sb_publishable_...)"
+            class="text-xs font-mono bg-white border border-sky-300 rounded-lg px-2.5 py-1.5 focus:outline-none focus:border-sky-500" />
+          <input id="cloud-room-input" type="text" placeholder="Código da operação (em branco = o app descobre)"
+            class="text-xs font-mono bg-white border border-sky-300 rounded-lg px-2.5 py-1.5 focus:outline-none focus:border-sky-500" />
+        </div>
+      </details>
       <div class="flex flex-wrap items-center gap-2">
-        <button id="btn-cloud-connect" type="button" class="bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold px-3 py-1.5 rounded-lg cursor-pointer">Conectar e Testar</button>
+        <button id="btn-cloud-connect" type="button" class="bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold px-3 py-1.5 rounded-lg cursor-pointer">Entrar</button>
         <button id="btn-cloud-push" type="button" class="bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold px-3 py-1.5 rounded-lg cursor-pointer">Enviar para a nuvem</button>
         <button id="btn-cloud-pull" type="button" class="bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 text-xs font-medium px-3 py-1.5 rounded-lg cursor-pointer">Baixar da nuvem</button>
         <button id="btn-cloud-clear" type="button" class="bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 text-xs font-medium px-2.5 py-1.5 rounded-lg cursor-pointer">Desconectar</button>
@@ -720,7 +721,7 @@
       //   versão nova o app guarda um backup completo ANTES de qualquer coisa.
       // * Nunca troque/apague as chaves do localStorage sem migrar os dados.
       // =====================================================================
-      const APP_VERSION = '2026.12.16-8';
+      const APP_VERSION = '2026.12.17-1';
       const APP_VERSION_KEY = 'roteirizador_app_version';
       const APP_KEY_PREFIXES = ['roteirizador_', 'sjrp-'];
       const BACKUP_EXCLUDE_FROM_FILE = ['roteirizador_gemini_key_v1', 'roteirizador_supabase_auth_v1'];
@@ -4786,42 +4787,53 @@
 
       function fillCloudInputs() {
         const cfg = getCloudCfg();
-        if (!cfg) return;
+        if (!cfg) {
+          document.getElementById('cloud-url-input').value = SHARED_LEARNING_CFG.url;
+          document.getElementById('cloud-key-input').value = SHARED_LEARNING_CFG.key;
+          return;
+        }
         document.getElementById('cloud-url-input').value = cfg.url;
         document.getElementById('cloud-key-input').value = cfg.key;
         document.getElementById('cloud-room-input').value = cfg.room;
       }
 
-      document.getElementById('btn-cloud-connect').addEventListener('click', async () => {
-        const url = normalizeSupabaseUrl(document.getElementById('cloud-url-input').value);
-        const key = document.getElementById('cloud-key-input').value.trim();
-        const room = document.getElementById('cloud-room-input').value.trim();
-        if (!/^https:\/\/.+/.test(url)) { showToast('Cole a Project URL (https://xxxx.supabase.co).', 'warn'); return; }
-        if (!key) { showToast('Cole a chave anon public.', 'warn'); return; }
+      // Descobre o código da operação já usado na nuvem (o mais recente); sem nenhum, usa "principal".
+      async function discoverCloudRoom(base) {
+        try {
+          const rows = await cloudRequest(Object.assign({ room: '' }, base), 'GET', '?select=id,atualizado_em&order=atualizado_em.desc&limit=1');
+          if (Array.isArray(rows) && rows[0] && rows[0].id) return String(rows[0].id);
+        } catch (e) {}
+        return 'principal';
+      }
+
+      async function cloudConnect() {
+        const url = normalizeSupabaseUrl(document.getElementById('cloud-url-input').value) || SHARED_LEARNING_CFG.url;
+        const key = document.getElementById('cloud-key-input').value.trim() || SHARED_LEARNING_CFG.key;
+        let room = document.getElementById('cloud-room-input').value.trim();
+        if (!/^https:\/\/.+/.test(url)) { showToast('Endereço da nuvem inválido (Configuração avançada).', 'warn'); return; }
         let jwtRole = '';
         try { jwtRole = JSON.parse(atob((key.split('.')[1] || '').replace(/-/g, '+').replace(/_/g, '/'))).role || ''; } catch (e) {}
         if (/^sb_secret_/i.test(key) || jwtRole === 'service_role') {
           showToast('Essa é a chave SECRETA (service_role). Use a chave "anon public".', 'error');
           return;
         }
-        if (!room) { showToast('Escolha um código de operação.', 'warn'); return; }
-        try { localStorage.setItem(CLOUD_CFG_STORAGE, JSON.stringify({ url, key, room })); } catch (e) {}
-        const cfg = { url, key, room };
+        const base = { url, key };
         const email = document.getElementById('cloud-email-input').value.trim();
         const passEl = document.getElementById('cloud-pass-input');
         const pass = passEl.value;
         if (email && pass) {
           setCloudStatus('Entrando...', 'busy');
-          try { await cloudLogin(cfg, email, pass); }
+          try { await cloudLogin(base, email, pass); }
           catch (err) { setCloudStatus('Erro', 'error'); showToast(err.message, 'error'); return; }
           finally { passEl.value = ''; }
         } else if (!getCloudAuth()) {
-          showToast('Preencha o e-mail e a senha do login da nuvem.', 'warn');
+          showToast('Digite o e-mail e a senha.', 'warn');
+          (email ? passEl : document.getElementById('cloud-email-input')).focus();
           return;
         }
         // Confere se o e-mail está autorizado antes de sincronizar
         try {
-          const ok = await cloudRequest(cfg, 'POST', '', {}, null, 'rpc/roteirizador_autorizado');
+          const ok = await cloudRequest(Object.assign({ room: room || '' }, base), 'POST', '', {}, null, 'rpc/roteirizador_autorizado');
           if (ok !== true) {
             setCloudStatus('Sem permissão', 'error');
             showToast('Login certo, mas este e-mail não está autorizado. Rode no Supabase: insert into public.roteirizador_usuarios (email) values (\'' + ((getCloudAuth() || {}).email || '') + '\');', 'error');
@@ -4832,9 +4844,16 @@
           showToast(/não encontrada/i.test(err.message) ? 'Rode o supabase.sql atualizado no SQL Editor do Supabase (parte do login).' : err.message, 'error');
           return;
         }
+        if (!room) room = await discoverCloudRoom(base);
+        try { localStorage.setItem(CLOUD_CFG_STORAGE, JSON.stringify({ url, key, room })); } catch (e) {}
+        document.getElementById('cloud-url-input').value = url;
+        document.getElementById('cloud-key-input').value = key;
+        document.getElementById('cloud-room-input').value = room;
         await cloudPull(false);
         pushPendingOperations(true);
-      });
+      }
+      document.getElementById('btn-cloud-connect').addEventListener('click', cloudConnect);
+      document.getElementById('cloud-pass-input').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); cloudConnect(); } });
       document.getElementById('btn-cloud-logout').addEventListener('click', () => {
         setCloudAuth(null);
         cloudReady = false;
@@ -4851,7 +4870,8 @@
         setCloudAuth(null);
         cloudReady = false;
         historyCloudOk = false;
-        ['cloud-url-input', 'cloud-key-input', 'cloud-room-input'].forEach(id => { document.getElementById(id).value = ''; });
+        document.getElementById('cloud-room-input').value = '';
+        fillCloudInputs();
         document.getElementById('cloud-last-sync').textContent = '';
         setCloudStatus('Desconectado', 'off');
         showToast('Supabase desconectado. Os dados continuam salvos neste navegador.', 'warn');
