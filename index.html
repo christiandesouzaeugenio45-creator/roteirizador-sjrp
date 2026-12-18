@@ -48,6 +48,15 @@
     body.dark .nav-tab-active { background: rgba(20,184,166,.14); color: #5eead4; border-color: rgba(20,184,166,.35); }
 
     body.dark .bg-white { background-color: #111c30 !important; }
+    /* Lista da importação: legível nos dois temas */
+    #xml-import-result .import-head th { color: #475569; font-weight: 700; font-size: 11px; text-transform: uppercase; letter-spacing: .03em; }
+    #xml-import-result .import-new { display: inline-block; font-size: 9px; font-weight: 700; padding: 0 5px; border-radius: 9999px; background: #059669; color: #fff; font-family: Inter, sans-serif; }
+    #xml-import-result .import-total { font-weight: 600; color: #334155; }
+    body.dark #xml-import-result { background-color: #0f1a2b !important; border-color: #1f6f5c !important; color: #e2e8f0; }
+    body.dark #xml-import-result .import-head th { color: #94a3b8; }
+    body.dark #xml-import-result .import-total { color: #cbd5e1; }
+    body.dark #xml-import-result tr { border-color: #1f2d45 !important; }
+    body.dark #xml-import-result .text-emerald-800 { color: #6ee7b7 !important; }
     body.dark .bg-slate-50,
     body.dark .bg-slate-50\/70,
     body.dark .bg-slate-50\/80 { background-color: #0f1a2b !important; }
@@ -721,7 +730,7 @@
       //   versão nova o app guarda um backup completo ANTES de qualquer coisa.
       // * Nunca troque/apague as chaves do localStorage sem migrar os dados.
       // =====================================================================
-      const APP_VERSION = '2026.12.18-2';
+      const APP_VERSION = '2026.12.18-3';
       const APP_VERSION_KEY = 'roteirizador_app_version';
       const APP_KEY_PREFIXES = ['roteirizador_', 'sjrp-'];
       const BACKUP_EXCLUDE_FROM_FILE = ['roteirizador_gemini_key_v1', 'roteirizador_supabase_auth_v1'];
@@ -3154,15 +3163,19 @@
           const car = a && state.cars.find(c => c.id === a.carId);
           return car ? escapeHtmlSafe(car.name) : '<span class="text-rose-700 font-semibold">sem carro (confira a rota)</span>';
         };
+        const newIds = new Set(addedNotes.map(n => n.id));
+        const all = state.nfs.slice().sort((a, b) => (newIds.has(b.id) - newIds.has(a.id)));
         let html = `<div class="font-semibold ${ok ? 'text-emerald-800' : 'text-rose-800'}">` +
-          (ok ? `${addedNotes.length} nota(s) importada(s)` : 'Nenhuma nota nova importada') +
-          (skipped ? ` &bull; ${skipped} já estava(m) na lista` : '') + '</div>';
+          (ok ? `${addedNotes.length} nota(s) importada(s) agora` : 'Nenhuma nota nova importada') +
+          (skipped ? ` &bull; ${skipped} já estava(m) na lista` : '') +
+          ` &bull; <span class="import-total">${state.nfs.length} nota(s) no dia, sem limite</span></div>`;
         if (ok) {
-          html += '<div class="max-h-48 overflow-auto"><table class="w-full text-left"><thead><tr class="text-slate-500">' +
-            '<th class="pr-2">NF</th><th class="pr-2">Cliente</th><th class="pr-2">Cidade</th><th class="pr-2">Valor</th><th>Carro</th></tr></thead><tbody>' +
-            addedNotes.map(n => `<tr class="border-t border-emerald-100"><td class="pr-2 font-mono">${escapeHtmlSafe(n.nf)}</td>` +
-              `<td class="pr-2">${escapeHtmlSafe(n.client)}</td><td class="pr-2">${escapeHtmlSafe(n.city || '—')}</td>` +
-              `<td class="pr-2 whitespace-nowrap">${formatBRL(n.value)}</td><td>${carName(n)}</td></tr>`).join('') +
+          html += '<div class="import-list"><table class="w-full text-left"><thead><tr class="import-head">' +
+            '<th class="pr-2 py-1">NF</th><th class="pr-2 py-1">Cliente</th><th class="pr-2 py-1">Cidade</th><th class="pr-2 py-1">Caixas</th><th class="pr-2 py-1">Valor</th><th class="py-1">Carro</th></tr></thead><tbody>' +
+            all.map(n => `<tr class="border-t border-emerald-100"><td class="pr-2 py-0.5 font-mono whitespace-nowrap">${escapeHtmlSafe(n.nf)}${newIds.has(n.id) ? ' <span class="import-new">nova</span>' : ''}</td>` +
+              `<td class="pr-2 py-0.5">${escapeHtmlSafe(n.client)}</td><td class="pr-2 py-0.5">${escapeHtmlSafe(n.city || '—')}</td>` +
+              `<td class="pr-2 py-0.5">${Number(n.boxes) || 0}</td>` +
+              `<td class="pr-2 py-0.5 whitespace-nowrap">${formatBRL(n.value)}</td><td class="py-0.5">${carName(n)}</td></tr>`).join('') +
             '</tbody></table></div>' +
             '<button type="button" id="btn-go-rotas" class="bg-teal-600 hover:bg-teal-700 text-white font-semibold px-3 py-1.5 rounded-lg cursor-pointer">Ver rotas separadas</button>';
         }
