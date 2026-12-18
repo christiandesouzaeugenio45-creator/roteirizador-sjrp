@@ -721,7 +721,7 @@
       //   versão nova o app guarda um backup completo ANTES de qualquer coisa.
       // * Nunca troque/apague as chaves do localStorage sem migrar os dados.
       // =====================================================================
-      const APP_VERSION = '2026.12.18-1';
+      const APP_VERSION = '2026.12.18-2';
       const APP_VERSION_KEY = 'roteirizador_app_version';
       const APP_KEY_PREFIXES = ['roteirizador_', 'sjrp-'];
       const BACKUP_EXCLUDE_FROM_FILE = ['roteirizador_gemini_key_v1', 'roteirizador_supabase_auth_v1'];
@@ -1985,13 +1985,14 @@
       function moveMapSelection(carId) {
         const ids = [...mapSideSel];
         if (!ids.length) return;
+        pushUndo('trocar NF de carro');
         let car = state.cars.find(c => c.id === carId);
         if (carId === '__new__') {
           car = createDefaultCar(state.cars.length);
           car.soManual = true; // leva só as NFs trocadas para ele
           state.cars.push(car);
         }
-        if (!car) return;
+        if (!car) { undoStack.pop(); return; }
         let moved = 0;
         ids.forEach(id => { const n = state.nfs.find(x => x.id === id); if (n) { n.manualCarId = car.id; moved++; } });
         mapSideSel = new Set();
@@ -2771,11 +2772,13 @@
           showToast('Mantenha pelo menos 1 carro hoje.', 'warn');
           return;
         }
+        pushUndo('remover o carro');
         state.cars = state.cars.filter(c => c.id !== btn.dataset.carId);
         state.cars.forEach((c, i) => { if (/^Carro \d+$/.test(c.name)) c.name = `Carro ${i + 1}`; });
         state.nfs.forEach(n => { if (n.manualCarId === btn.dataset.carId) n.manualCarId = null; });
         saveState();
         renderAll();
+        showToast('Carro removido. Ctrl+Z desfaz.');
       });
 
       (function () {
@@ -2815,14 +2818,57 @@
         showToast('Notas de exemplo carregadas e separadas!');
       });
 
-      document.getElementById('btn-clear-nfs').addEventListener('click', async () => {
-        if (!state.nfs.length) return;
-        if (!confirm(`Zerar as ${state.nfs.length} nota(s) do dia? (Elas continuam no Histórico e um backup será feito antes.)`)) return;
-        await saveSnapshot('Antes de zerar as notas do dia');
-        state.nfs = [];
+      // ---------- Desfazer (Ctrl+Z) ----------
+      const undoStack = [];
+      function pushUndo(label) {
+        const box = document.getElementById('xml-import-result');
+        undoStack.push({
+          label,
+          data: JSON.stringify({ cars: state.cars, nfs: state.nfs, threshold: state.threshold }),
+          box: box ? { html: box.innerHTML, cls: box.className } : null,
+          sel: typeof selectedCarId !== 'undefined' ? selectedCarId : null
+        });
+        if (undoStack.length > 30) undoStack.shift();
+      }
+      function undoLast() {
+        const u = undoStack.pop();
+        if (!u) { showToast('Nada para desfazer.', 'warn'); return; }
+        const d = JSON.parse(u.data);
+        state.cars = d.cars; state.nfs = d.nfs; state.threshold = d.threshold;
+        if (u.sel) selectedCarId = u.sel;
         saveState();
         renderAll();
-        showToast('Notas zeradas.', 'warn');
+        const box = document.getElementById('xml-import-result');
+        if (box && u.box) { box.innerHTML = u.box.html; box.className = u.box.cls; }
+        showToast(`Desfeito: ${u.label}.`);
+      }
+      document.addEventListener('keydown', (e) => {
+        if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || String(e.key).toLowerCase() !== 'z') return;
+        const t = e.target;
+        // Dentro de um campo de texto, o Ctrl+Z continua desfazendo o que foi digitado
+        if (t && (t.isContentEditable || /^(input|textarea|select)$/i.test(t.tagName))) return;
+        e.preventDefault();
+        undoLast();
+      });
+      function clearImportBox() {
+        const box = document.getElementById('xml-import-result');
+        if (box) { box.innerHTML = ''; box.className = 'hidden mb-3 border rounded-xl p-3 text-xs space-y-2'; }
+      }
+
+      document.getElementById('btn-clear-nfs').addEventListener('click', async () => {
+        if (!state.nfs.length) { clearImportBox(); return; }
+        if (!confirm(`Zerar as ${state.nfs.length} nota(s) do dia? (Elas continuam no Histórico, um backup é feito antes e Ctrl+Z desfaz.)`)) return;
+        await saveSnapshot('Antes de zerar as notas do dia');
+        pushUndo('zerar as notas');
+        state.nfs = [];
+        // Carros que só existiam por causa das notas (romaneio importado / criado no mapa) saem junto
+        const keep = state.cars.filter(c => !c.romaneio && !c.soManual);
+        state.cars = keep.length ? keep : [createDefaultCar(0)];
+        state.cars.forEach((c, i) => { if (/^Carro \d+$/.test(c.name)) c.name = `Carro ${i + 1}`; });
+        saveState();
+        renderAll();
+        clearImportBox();
+        showToast('Notas zeradas. Para voltar, aperte Ctrl+Z.', 'warn');
       });
 
       document.getElementById('btn-process-bulk').addEventListener('click', () => {
@@ -3582,6 +3628,7 @@
         if (target.dataset.action === 'reassign-nf') {
           const nfItem = state.nfs.find(n => n.id === target.dataset.nfId);
           if (nfItem) {
+            pushUndo('trocar a nota de carro');
             nfItem.manualCarId = target.value || null;
             saveState();
             renderAll();
@@ -3634,10 +3681,12 @@
 
         if (action === 'delete-nf') {
           const nfId = btn.dataset.nfId;
+          pushUndo('remover a nota');
           state.nfs = state.nfs.filter(n => n.id !== nfId);
           saveState();
           renderAll();
-          showToast('Nota removida.');
+          if (!state.nfs.length) clearImportBox();
+          showToast('Nota removida. Ctrl+Z desfaz.');
         }
       });
 
