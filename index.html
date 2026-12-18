@@ -721,7 +721,7 @@
       //   versão nova o app guarda um backup completo ANTES de qualquer coisa.
       // * Nunca troque/apague as chaves do localStorage sem migrar os dados.
       // =====================================================================
-      const APP_VERSION = '2026.12.17-2';
+      const APP_VERSION = '2026.12.18-1';
       const APP_VERSION_KEY = 'roteirizador_app_version';
       const APP_KEY_PREFIXES = ['roteirizador_', 'sjrp-'];
       const BACKUP_EXCLUDE_FROM_FILE = ['roteirizador_gemini_key_v1', 'roteirizador_supabase_auth_v1'];
@@ -1070,6 +1070,35 @@
       }
 
       // Dynamic automatic routing across ALL of today's active cars, keeping same-client NFs grouped & protecting tracking limit
+      // Agrupa notas do MESMO LUGAR mesmo com o endereço escrito diferente:
+      // mesma rua (sem "Av", "Pres", "Dr"...) | mesmo CEP + número | mesmo CEP + cliente.
+      function samePlaceGroups(nfs) {
+        const parent = {};
+        const find = x => { while (parent[x] !== x) { parent[x] = parent[parent[x]]; x = parent[x]; } return x; };
+        const union = (a, b) => { const ra = find(a), rb = find(b); if (ra !== rb) parent[ra] = rb; };
+        const firstByKey = {};
+        const STOP = /\b(rua|r|avenida|av|alameda|al|travessa|tv|rodovia|rod|praca|pca|estrada|est|presidente|pres|doutor|dr|dra|professor|prof|coronel|cel|engenheiro|eng|general|gen|capitao|cap|padre|pe|santa|santo|sao|s|de|da|do|dos|das|e|n|no|numero|sl|sala|lj|loja|bl|bloco|ap|apto|cj|conj)\b/g;
+        nfs.forEach(n => {
+          parent[n.id] = n.id;
+          const a = normalizeText(n.address || '');
+          const cep = (a.match(/(\d{5})-?(\d{3})/) || []).slice(1).join('');
+          const first = a.split(' - ')[0];
+          const num = ((first.match(/,\s*(\d+)/) || first.match(/\s(\d{1,5})\b(?!.*\d)/) || [])[1] || '').replace(/^0+/, '');
+          const street = first.replace(/,.*$/, '').replace(/[^a-z0-9 ]/g, ' ').replace(STOP, ' ').replace(/\b\d+\b/g, ' ').replace(/\s+/g, ' ').trim();
+          const city = canonicalCity(n.city);
+          const keys = [];
+          keys.push('ak:' + addressKey(n));
+          if (street && num) keys.push('sn:' + street.split(' ').slice(0, 3).join(' ') + '#' + num + '|' + city);
+          if (cep && num) keys.push('cn:' + cep + '#' + num);
+          const cli = normalizeText(n.client).replace(/[^a-z0-9]/g, '');
+          if (cep && cli) keys.push('cc:' + cep + '#' + cli);
+          keys.forEach(k => { if (firstByKey[k]) union(n.id, firstByKey[k]); else firstByKey[k] = n.id; });
+        });
+        const out = {};
+        nfs.forEach(n => { out[n.id] = find(n.id); });
+        return out;
+      }
+
       function computeAllAssignments() {
         const assignments = {};
         const carValueSum = {};
@@ -1085,6 +1114,11 @@
         // Carro livre = sem cidade definida. Não conta: carro criado no mapa para levar só NFs escolhidas
         // (soManual) e carro de romaneio importado (já vem com as notas dele).
         const freeCars = state.cars.filter(c => (!c.cities || c.cities.length === 0) && !c.soManual && !c.romaneio);
+        // Mesmo endereço = mesmo carro (uma parada só). Só sai do grupo NF de valor alto ou volumetria alta.
+        const placeOf = samePlaceGroups(state.nfs);
+        const placeCar = {};
+        const volLim = getVolAlert();
+        const isSpecialNF = n => (state.threshold > 0 && (Number(n.value) || 0) >= state.threshold) || (Number(n.boxes) || 0) >= volLim;
 
         const clientTotalBoxes = {};
         state.nfs.forEach(n => {
@@ -1133,6 +1167,7 @@
           if (cands.length === 1) {
             const chosen = cands[0];
             assignments[nf.id] = { carId: chosen.id, reason: cityMatches.length ? `Cidade na rota: ${nf.city}` : 'Único carro disponível' };
+            if (!placeCar[placeOf[nf.id]]) placeCar[placeOf[nf.id]] = chosen.id;
             addCarKeys(chosen.id, nf);
             carValueSum[chosen.id] += Number(nf.value) || 0;
             carBoxSum[chosen.id] += Number(nf.boxes) || 0;
@@ -1162,7 +1197,7 @@
           Object.keys(assignments).forEach(id => {
             const a = assignments[id]; const n = state.nfs.find(x => x.id === id);
             if (!n || carLoad[a.carId] === undefined) return;
-            const sk = a.carId + '#' + addressKey(n);
+            const sk = a.carId + '#' + (placeOf[n.id] || addressKey(n));
             carLoad[a.carId] += (Number(n.boxes) || 0) + (seenStop[sk] ? 0 : STOP_LOAD); seenStop[sk] = 1;
           });
           Object.assign(runLoad, carLoad); Object.assign(runStops, seenStop);
@@ -1171,7 +1206,7 @@
             if (cars.length < 2) return;
             const units = {};
             list.forEach(({ nf }) => {
-              const k = addressKey(nf);
+              const k = placeOf[nf.id] || addressKey(nf);
               if (!units[k]) {
                 const sj = isSJRPCity(nf.city);
                 const z = sj ? detectSJRPZone(nf.address) : null;
@@ -1196,6 +1231,15 @@
         })();
 
         for (const { nf, candidates, cityMatches } of remaining) {
+          const lockId = placeCar[placeOf[nf.id]];
+          if (lockId && !isSpecialNF(nf) && candidates.some(c => c.id === lockId)) {
+            const nv = Number(nf.value) || 0, nb = Number(nf.boxes) || 0;
+            assignments[nf.id] = { carId: lockId, reason: 'Mesmo endereço (uma parada só)' };
+            carValueSum[lockId] += nv; carBoxSum[lockId] += nb;
+            addCarKeys(lockId, nf);
+            { const sk = lockId + '#' + placeOf[nf.id]; runLoad[lockId] = (runLoad[lockId] || 0) + nb + (runStops[sk] ? 0 : STOP_LOAD_RUN); runStops[sk] = 1; }
+            continue;
+          }
           const nfVal = Number(nf.value) || 0;
           const nfKeys = useLearn ? nfPlaceKeys(nf, localLearn) : [];
           const zoneInfo = detectSJRPZone(nf.address);
@@ -1275,7 +1319,7 @@
 
             // Carro que já passou bem da parte justa não recebe mais só por costume
             if (fairShare[nf.id]) {
-              const add = (Number(nf.boxes) || 0) + (runStops[car.id + '#' + addressKey(nf)] ? 0 : STOP_LOAD_RUN);
+              const add = (Number(nf.boxes) || 0) + (runStops[car.id + '#' + (placeOf[nf.id] || addressKey(nf))] ? 0 : STOP_LOAD_RUN);
               const excess = (runLoad[car.id] || 0) + add - fairShare[nf.id] * 1.15;
               if (excess > 0) score -= excess * 4;
             }
@@ -1297,10 +1341,11 @@
           if (bestCar) {
             assignments[nf.id] = { carId: bestCar.id, reason: bestReason };
             carValueSum[bestCar.id] += nfVal;
-            { const sk = bestCar.id + '#' + addressKey(nf); runLoad[bestCar.id] = (runLoad[bestCar.id] || 0) + (Number(nf.boxes) || 0) + (runStops[sk] ? 0 : STOP_LOAD_RUN); runStops[sk] = 1; }
+            { const sk = bestCar.id + '#' + (placeOf[nf.id] || addressKey(nf)); runLoad[bestCar.id] = (runLoad[bestCar.id] || 0) + (Number(nf.boxes) || 0) + (runStops[sk] ? 0 : STOP_LOAD_RUN); runStops[sk] = 1; }
             carBoxSum[bestCar.id] += Number(nf.boxes) || 0;
             addCarKeys(bestCar.id, nf);
             if (clientKey && !clientCarMap[clientKey]) clientCarMap[clientKey] = bestCar.id;
+            if (!placeCar[placeOf[nf.id]]) placeCar[placeOf[nf.id]] = bestCar.id;
           } else {
             assignments[nf.id] = { carId: 'unassigned', reason: 'Sem carro disponível' };
           }
